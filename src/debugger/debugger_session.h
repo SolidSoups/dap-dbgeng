@@ -137,6 +137,7 @@ class debugger_session
 
     // Modules -------------------------------------------------------------------
     std::vector<module_info> get_modules();
+    std::string guess_owning_module(const std::string &source_path);
 
     // The last exception event observed, if any (valid while stopped on it).
     std::optional<last_exception_info> get_last_exception() const

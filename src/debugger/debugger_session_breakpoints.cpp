@@ -36,6 +36,63 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(c
     return set_source_breakpoints(file_path, specs);
 }
 
+// Guesses which loaded module a source file was compiled into, from the folder
+// names in its path: the deepest folder that equals a module name, or that a
+// module name ends with after '_' (Unreal: Runtime/Slate/... is built into
+// UnrealEditor-Slate.dll, which the engine names UnrealEditor_Slate). Returns
+// "" when nothing matches or no modules are loaded yet, which keeps the old
+// unqualified behavior.
+std::string debugger_session::guess_owning_module(const std::string &source_path)
+{
+    std::vector<module_info> modules;
+    try
+    {
+        modules = get_modules();
+    }
+    catch (const std::exception &)
+    {
+        return {};
+    }
+    if (modules.empty())
+    {
+        return {};
+    }
+
+    std::vector<std::string> folders;
+    std::string current;
+    for (char ch : source_path)
+    {
+        if (ch == '\\' || ch == '/')
+        {
+            if (!current.empty())
+            {
+                folders.push_back(to_upper_invariant(current));
+            }
+            current.clear();
+        }
+        else
+        {
+            current += ch;
+        }
+    }
+    // `current` now holds the file name; only folders are candidates.
+
+    for (auto folder = folders.rbegin(); folder != folders.rend(); ++folder)
+    {
+        const std::string suffix = "_" + *folder;
+        for (const module_info &module : modules)
+        {
+            const std::string name = to_upper_invariant(module.name);
+            if (name == *folder ||
+                (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0))
+            {
+                return module.name;
+            }
+        }
+    }
+    return {};
+}
+
 std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
     const std::string &file_path, const std::vector<source_breakpoint_spec> &breakpoints)
 {
@@ -61,6 +118,16 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
         return {};
     }
 
+    // A bare `path:line` makes the engine search the line tables of every loaded
+    // module, loading each module's symbols to do it: minutes and gigabytes on a
+    // target with ~1000 DLLs (an Unreal editor). Name the owning module instead
+    // when it can be guessed, and load only its symbols.
+    const std::string owning_module = guess_owning_module(normalized_path);
+    if (!owning_module.empty())
+    {
+        execute_command_with_output(fmt::format("ld {}", owning_module), /*suppress_output_events=*/true);
+    }
+
     // Distinct by (line, condition), only lines > 0, preserving first occurrence.
     std::vector<source_breakpoint_spec> distinct;
     {
@@ -84,34 +151,14 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
     {
         const std::vector<int> before_ids = get_configured_breakpoint_ids();
 
-        // CreateSourceBreakpointCommand: bu `path:line` (+ /w "cond" if set).
-        const std::string source_location_token = fmt::format("`{}:{}`", normalized_path, breakpoint.line);
-        std::string command;
-        if (!breakpoint.condition || trim_both(*breakpoint.condition).empty())
-        {
-            command = fmt::format("bu {}", source_location_token);
-        }
-        else
-        {
-            std::string escaped;
-            escaped.reserve(breakpoint.condition->size());
-            for (char ch : *breakpoint.condition)
-            {
-                if (ch == '\\')
-                {
-                    escaped += "\\\\";
-                }
-                else if (ch == '"')
-                {
-                    escaped += "\\\"";
-                }
-                else
-                {
-                    escaped += ch;
-                }
-            }
-            command = fmt::format("bu /w \"{}\" {}", escaped, source_location_token);
-        }
+        // CreateSourceBreakpointCommand: bu `[module!]path:line`. A condition is not
+        // passed to the engine as /w: the adapter evaluates it itself on each hit,
+        // in the hit frame (dap_server::try_auto_continue_conditional_breakpoint_hit),
+        // and the event callback's DEBUG_STATUS_BREAK overrides /w anyway.
+        const std::string source_location_token =
+            owning_module.empty() ? fmt::format("`{}:{}`", normalized_path, breakpoint.line)
+                                  : fmt::format("`{}!{}:{}`", owning_module, normalized_path, breakpoint.line);
+        const std::string command = fmt::format("bu {}", source_location_token);
 
         execute_command_with_output(command, /*suppress_output_events=*/true);
         const std::vector<int> after_ids = get_configured_breakpoint_ids();

@@ -64,8 +64,10 @@ namespace
 {
 bool has_unsupported_options(const protocol::SourceBreakpoint &breakpoint)
 {
+    // logMessage is supported: the hit is logged and auto-continued by
+    // dap_server::try_auto_continue_conditional_breakpoint_hit.
     return breakpoint.column.has_value() || !util::is_blank(breakpoint.hit_condition) ||
-           !util::is_blank(breakpoint.log_message) || !util::is_blank(breakpoint.mode);
+           !util::is_blank(breakpoint.mode);
 }
 
 parsed_source_breakpoint parse_source_breakpoint(const protocol::SourceBreakpoint &breakpoint)

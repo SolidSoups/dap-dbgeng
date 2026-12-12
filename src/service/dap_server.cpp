@@ -313,6 +313,7 @@ void dap_server::dispose_debugger_session()
     session_stop_or_exit_observed_.store(true);
     conditional_breakpoint_conditions_by_id_.clear();
     conditional_breakpoint_ids_by_path_.clear();
+    logpoint_messages_by_id_.clear();
     reset_suspended_state();
     suppress_session_events_.store(false);
     terminate_debuggee_on_disconnect_ = false;
@@ -838,13 +839,21 @@ void dap_server::update_conditional_breakpoint_state(const std::string &source_p
     {
         const protocol::SourceBreakpoint &request = requested[index];
         const debugger::source_breakpoint_result &result = configured[index];
-        if (!request.condition.has_value() || util::is_blank(*request.condition) || !result.verified ||
-            !result.id.has_value())
+        const bool has_condition = request.condition.has_value() && !util::is_blank(*request.condition);
+        const bool has_log_message = request.log_message.has_value() && !util::is_blank(*request.log_message);
+        if ((!has_condition && !has_log_message) || !result.verified || !result.id.has_value())
         {
             continue;
         }
         const int breakpoint_id = *result.id;
-        conditional_breakpoint_conditions_by_id_[breakpoint_id] = *request.condition;
+        if (has_condition)
+        {
+            conditional_breakpoint_conditions_by_id_[breakpoint_id] = *request.condition;
+        }
+        if (has_log_message)
+        {
+            logpoint_messages_by_id_[breakpoint_id] = *request.log_message;
+        }
         conditional_breakpoint_ids_by_path_[source_path].push_back(breakpoint_id);
     }
 }
@@ -859,6 +868,7 @@ void dap_server::clear_conditional_breakpoint_state(const std::string &source_pa
     for (const int breakpoint_id : it->second)
     {
         conditional_breakpoint_conditions_by_id_.erase(breakpoint_id);
+        logpoint_messages_by_id_.erase(breakpoint_id);
     }
     conditional_breakpoint_ids_by_path_.erase(it);
 }
@@ -899,25 +909,79 @@ std::vector<debugger::source_breakpoint_result> dap_server::set_breakpoints_whil
 bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger_session &session,
                                                               std::uint32_t breakpoint_id)
 {
-    const auto it = conditional_breakpoint_conditions_by_id_.find(static_cast<int>(breakpoint_id));
-    if (it == conditional_breakpoint_conditions_by_id_.end())
+    const int id = static_cast<int>(breakpoint_id);
+
+    const auto condition = conditional_breakpoint_conditions_by_id_.find(id);
+    if (condition != conditional_breakpoint_conditions_by_id_.end())
     {
-        return false;
+        const std::optional<bool> result = try_evaluate_conditional_breakpoint(session, condition->second);
+        if (!result.value_or(true)) // false -> skip this hit
+        {
+            auto_continue_after_hit(session);
+            return true;
+        }
     }
 
-    const std::optional<bool> result = try_evaluate_conditional_breakpoint(session, it->second);
-    if (result.value_or(true)) // not false -> surface the stop
+    // A logpoint whose condition passed (or has none): log, then keep running.
+    const auto log = logpoint_messages_by_id_.find(id);
+    if (log == logpoint_messages_by_id_.end())
     {
-        return false;
+        return false; // plain or conditional breakpoint -> surface the stop
     }
+    queue_session_event(nlohmann::json(factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
+    auto_continue_after_hit(session);
+    return true;
+}
 
+void dap_server::auto_continue_after_hit(debugger::debugger_session &session)
+{
     reset_suspended_state();
     clear_pending_stopped_event();
     session_stop_or_exit_observed_.store(false);
     is_execution_running_.store(true);
     skip_next_break_hit_event_.store(true);
     session.continue_();
-    return true;
+}
+
+// Replaces each {expression} in a DAP logMessage with its value in the hit
+// frame, formatted like a watch. "{{" and "}}" are literal braces.
+std::string dap_server::format_logpoint_message(debugger::debugger_session &session, const std::string &message)
+{
+    std::string out;
+    std::size_t i = 0;
+    while (i < message.size())
+    {
+        const char ch = message[i];
+        if ((ch == '{' || ch == '}') && i + 1 < message.size() && message[i + 1] == ch)
+        {
+            out += ch;
+            i += 2;
+            continue;
+        }
+        if (ch != '{')
+        {
+            out += ch;
+            ++i;
+            continue;
+        }
+        const std::size_t close = message.find('}', i + 1);
+        if (close == std::string::npos)
+        {
+            out.append(message, i, std::string::npos);
+            break;
+        }
+        const std::string expression = message.substr(i + 1, close - i - 1);
+        try
+        {
+            out += session.get_local_value(0, expression).value;
+        }
+        catch (const std::exception &)
+        {
+            out += fmt::format("<error: {}>", expression);
+        }
+        i = close + 1;
+    }
+    return out;
 }
 
 bool dap_server::try_auto_continue_kernel_initial_break(debugger::debugger_session &session)

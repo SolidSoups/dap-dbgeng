@@ -50,6 +50,12 @@ void debugger_session::interrupt()
 void debugger_session::wait_for_event(std::uint32_t timeout)
 {
     throw_if_disposed();
-    check_hr(control_->WaitForEvent(kWaitDefaultFlags, timeout), "WaitForEvent failed");
+    const HRESULT hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
+    // Detach instead of kill when the adapter exits. Without this, an adapter
+    // crash or forced kill takes the target process down with it. Fails
+    // harmlessly before the first process exists; dbgeng owns its own debug
+    // object, so kernel32's DebugSetProcessKillOnExit does not cover it.
+    (void)client_->AddProcessOptions(DEBUG_PROCESS_DETACH_ON_EXIT);
+    check_hr(hr, "WaitForEvent failed");
 }
 } // namespace dap_dbgeng::debugger

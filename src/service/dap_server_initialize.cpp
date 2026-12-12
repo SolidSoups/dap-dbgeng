@@ -25,7 +25,7 @@ void dap_server::handle_initialize_request(const protocol::InitializeRequest &re
     capabilities.supports_function_breakpoints = true;
     capabilities.supports_hit_conditional_breakpoints = false;
     capabilities.supports_instruction_breakpoints = true;
-    capabilities.supports_log_points = false;
+    capabilities.supports_log_points = true;
     capabilities.supports_modules_request = true;
     capabilities.supports_read_memory_request = true;
     capabilities.supports_restart_request = false;

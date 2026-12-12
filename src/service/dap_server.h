@@ -294,6 +294,8 @@ class dap_server : public protocol::dap_service
     bool try_auto_continue_kernel_initial_break(debugger::debugger_session &session);
     static std::optional<bool> try_evaluate_conditional_breakpoint(debugger::debugger_session &session,
                                                                    const std::string &condition);
+    static std::string format_logpoint_message(debugger::debugger_session &session, const std::string &message);
+    void auto_continue_after_hit(debugger::debugger_session &session);
 
     // ---- attach helpers ------------------------------------------------------
     // Polls the target (through the dispatcher) until a process with this
@@ -375,6 +377,8 @@ class dap_server : public protocol::dap_service
     // Conditional-breakpoint condition by engine id, and ids per source path
     // (case-insensitive key) so a path's previous conditions clear on replacement.
     std::map<int, std::string> conditional_breakpoint_conditions_by_id_;
+    // Logpoint message by engine id; cleared with the conditions above.
+    std::map<int, std::string> logpoint_messages_by_id_;
     std::map<std::string, std::vector<int>> conditional_breakpoint_ids_by_path_;
 
     std::mutex pending_thread_events_gate_;
