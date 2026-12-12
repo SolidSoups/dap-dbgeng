@@ -371,6 +371,7 @@ debugger_session::debugger_session(const std::string &engine_path)
     output_callbacks_ = new output_callbacks(this); // ref count starts at 1
 
     wire_events();
+    start_memory_guard();
 }
 
 debugger_session::~debugger_session()
@@ -380,6 +381,7 @@ debugger_session::~debugger_session()
         return;
     }
 
+    stop_memory_guard();
     // Model objects belong to the engine; drop them while it is still alive.
     model_.reset();
 

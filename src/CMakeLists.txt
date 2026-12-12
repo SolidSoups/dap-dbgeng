@@ -14,6 +14,7 @@ add_library(dap-dbgeng-objects OBJECT
   debugger/debugger_session_execution.cpp
   debugger/debugger_session_inspection.cpp
   debugger/debugger_session_memory.cpp
+  debugger/debugger_session_memory_guard.cpp
   debugger/debugger_session_model.cpp
   debugger/debugger_session_symbols.cpp
   debugger/debugger_session_targets.cpp

@@ -4,6 +4,10 @@
 
 namespace dap_dbgeng::debugger
 {
+// The adapter's hard memory limit (DAPDBGENG_MEMORY_CAP_MB, default 5120),
+// enforced with a job object in main.cpp.
+std::uint64_t memory_hard_limit_bytes();
+
 // Direct dbgeng.h COM wrapper around a single debug-engine session, calling
 // IDebugClient5 / IDebugControl7 / IDebugSymbols3 / IDebugSystemObjects /
 // IDebugRegisters2 / IDebugDataSpaces4 / IDebugSymbolGroup2 / IDebugBreakpoint
@@ -150,10 +154,6 @@ class debugger_session
     // data model call (which runs on the dispatcher thread).
     void invalidate_model_handles();
 
-    // Memory ------------------------------------------------------------------------
-    // Unloads every module's symbols (they reload lazily on next use). Frees the
-    // memory the engine's symbol cache holds.
-    void unload_all_symbols();
 
     // The last exception event observed, if any (valid while stopped on it).
     std::optional<last_exception_info> get_last_exception() const
@@ -251,6 +251,13 @@ class debugger_session
     std::atomic<bool> model_handles_stale_{false};
     bool visualizers_attempted_ = false;
     model_state *ensure_model();
+
+    // Memory guard (debugger_session_memory_guard.cpp).
+    std::thread memory_watchdog_;
+    std::atomic<bool> memory_watchdog_stop_{false};
+    std::atomic<bool> in_wait_for_event_{false};
+    void start_memory_guard();
+    void stop_memory_guard();
     void release_stale_model_handles();
     void ensure_visualizers();
 

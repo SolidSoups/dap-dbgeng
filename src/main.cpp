@@ -80,6 +80,27 @@ int run_dap_server()
 
     spdlog::info("dap-dbgeng starting");
 
+    // Hard memory cap: the engine's symbol work on a huge target (an Unreal
+    // editor's PDBs) can otherwise grow without bound. The memory guard in
+    // the session unloads symbols well before this; this is the backstop.
+    if (HANDLE job = ::CreateJobObjectW(nullptr, nullptr))
+    {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.ProcessMemoryLimit = static_cast<SIZE_T>(dap_dbgeng::debugger::memory_hard_limit_bytes());
+        if (::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
+            ::AssignProcessToJobObject(job, ::GetCurrentProcess()))
+        {
+            spdlog::info("Memory cap {} MB", limits.ProcessMemoryLimit / (1024 * 1024));
+        }
+        else
+        {
+            spdlog::warn("Could not apply the memory cap (error {})", ::GetLastError());
+        }
+        // The handle stays open for the process lifetime: closing the last
+        // handle of an unnamed job would not remove the limit, but keep it anyway.
+    }
+
     // DAP framing is byte-exact; keep the C++ streams off the C runtime's text
     // translation so CRLF in the protocol bytes is not mangled.
     std::ios::sync_with_stdio(false);

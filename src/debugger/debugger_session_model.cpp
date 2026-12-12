@@ -760,15 +760,4 @@ std::vector<model_value> debugger_session::get_model_children(std::uint64_t hand
     return model->children(held.object, held.raw);
 }
 
-void debugger_session::unload_all_symbols()
-{
-    throw_if_disposed();
-    // Handles may pin symbol data; drop them first.
-    if (model_)
-    {
-        model_->release_handles();
-    }
-    execute_command_with_output(".reload /u", /*suppress_output_events=*/true);
-    execute_command_with_output(".reload", /*suppress_output_events=*/true);
-}
 } // namespace dap_dbgeng::debugger

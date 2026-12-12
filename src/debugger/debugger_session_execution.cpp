@@ -50,7 +50,9 @@ void debugger_session::interrupt()
 void debugger_session::wait_for_event(std::uint32_t timeout)
 {
     throw_if_disposed();
+    in_wait_for_event_.store(true);
     const HRESULT hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
+    in_wait_for_event_.store(false);
     // Detach instead of kill when the adapter exits. Without this, an adapter
     // crash or forced kill takes the target process down with it. Fails
     // harmlessly before the first process exists; dbgeng owns its own debug
