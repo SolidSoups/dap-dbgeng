@@ -1,6 +1,7 @@
 #include "service/dap_server.h"
 
 #include "util/string_utils.h"
+#include "util/hit_condition.h"
 
 #include "util/dap_argument_reader.h"
 #include "util/dap_message_inspector.h"
@@ -314,6 +315,8 @@ void dap_server::dispose_debugger_session()
     conditional_breakpoint_conditions_by_id_.clear();
     conditional_breakpoint_ids_by_path_.clear();
     logpoint_messages_by_id_.clear();
+    hit_conditions_by_id_.clear();
+    hit_counts_by_id_.clear();
     reset_suspended_state();
     suppress_session_events_.store(false);
     terminate_debuggee_on_disconnect_ = false;
@@ -671,6 +674,12 @@ void dap_server::reset_suspended_state()
     frame_contexts_.clear();
     variables_by_reference_.clear();
     next_variables_reference_ = 1;
+    if (debugger_session_ != nullptr)
+    {
+        // Model handles point at the stopped state; drop them on the next
+        // dispatcher-thread model call.
+        debugger_session_->invalidate_model_handles();
+    }
     {
         std::lock_guard<std::mutex> lock(pending_thread_events_gate_);
         pending_thread_events_.clear();
@@ -797,6 +806,52 @@ protocol::Variable dap_server::build_variable_tree(const debugger::variable_node
     return variable;
 }
 
+std::string dap_server::join_evaluate_name(const std::string &parent, const std::string &name)
+{
+    // "[Raw View]" and other bracketed synthetic names can't be addressed; an
+    // index ("[0]") appends directly; a field appends ".field".
+    if (name.empty() || name == "[Raw View]" || name.find(' ') != std::string::npos)
+    {
+        return parent;
+    }
+    if (parent.empty() || name.front() == '[')
+    {
+        return parent + name;
+    }
+    return parent + "." + name;
+}
+
+protocol::Variable dap_server::create_model_variable(const debugger::model_value &value, const frame_context &context,
+                                                     const std::string &parent_evaluate_name)
+{
+    protocol::Variable variable;
+    variable.name = value.name;
+    variable.value = value.value;
+    if (!value.type.empty())
+    {
+        variable.type = value.type;
+    }
+    if (value.address != 0)
+    {
+        variable.memory_reference = fmt::format("0x{:x}", value.address);
+    }
+    const std::string evaluate_name = join_evaluate_name(parent_evaluate_name, value.name);
+    variable.evaluate_name = evaluate_name;
+    variable.variables_reference = 0;
+    if (value.handle != 0)
+    {
+        const int reference = next_variables_reference_++;
+        variable_container_context container{context.thread_id, context.frame_number,
+                                             variable_container_kind::model, {}};
+        container.model_handle = value.handle;
+        container.loaded = false;
+        container.evaluate_name = evaluate_name;
+        variables_by_reference_[reference] = std::move(container);
+        variable.variables_reference = reference;
+    }
+    return variable;
+}
+
 protocol::Scope dap_server::create_scope(const std::string &name, protocol::ScopePresentationHint presentation_hint,
                                          int variables_reference, int named_variables,
                                          const std::optional<debugger::source_location> &source)
@@ -841,11 +896,17 @@ void dap_server::update_conditional_breakpoint_state(const std::string &source_p
         const debugger::source_breakpoint_result &result = configured[index];
         const bool has_condition = request.condition.has_value() && !util::is_blank(*request.condition);
         const bool has_log_message = request.log_message.has_value() && !util::is_blank(*request.log_message);
-        if ((!has_condition && !has_log_message) || !result.verified || !result.id.has_value())
+        const std::optional<util::hit_condition> hit_condition =
+            util::is_blank(request.hit_condition) ? std::nullopt : util::parse_hit_condition(*request.hit_condition);
+        if ((!has_condition && !has_log_message && !hit_condition) || !result.verified || !result.id.has_value())
         {
             continue;
         }
         const int breakpoint_id = *result.id;
+        if (hit_condition)
+        {
+            hit_conditions_by_id_[breakpoint_id] = *hit_condition;
+        }
         if (has_condition)
         {
             conditional_breakpoint_conditions_by_id_[breakpoint_id] = *request.condition;
@@ -869,6 +930,8 @@ void dap_server::clear_conditional_breakpoint_state(const std::string &source_pa
     {
         conditional_breakpoint_conditions_by_id_.erase(breakpoint_id);
         logpoint_messages_by_id_.erase(breakpoint_id);
+        hit_conditions_by_id_.erase(breakpoint_id);
+        hit_counts_by_id_.erase(breakpoint_id);
     }
     conditional_breakpoint_ids_by_path_.erase(it);
 }
@@ -916,6 +979,18 @@ bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger
     {
         const std::optional<bool> result = try_evaluate_conditional_breakpoint(session, condition->second);
         if (!result.value_or(true)) // false -> skip this hit
+        {
+            auto_continue_after_hit(session);
+            return true;
+        }
+    }
+
+    // Hit count: counts only hits whose condition passed (Visual Studio rules).
+    const auto hit_condition = hit_conditions_by_id_.find(id);
+    if (hit_condition != hit_conditions_by_id_.end())
+    {
+        const std::uint64_t hit_count = ++hit_counts_by_id_[id];
+        if (!hit_condition->second.matches(hit_count))
         {
             auto_continue_after_hit(session);
             return true;
@@ -973,11 +1048,20 @@ std::string dap_server::format_logpoint_message(debugger::debugger_session &sess
         const std::string expression = message.substr(i + 1, close - i - 1);
         try
         {
-            out += session.get_local_value(0, expression).value;
+            // Data model first, so natvis applies ({Name} of an FString prints its text).
+            out += session.model_available() ? session.evaluate_model(0, expression).value
+                                             : session.get_local_value(0, expression).value;
         }
         catch (const std::exception &)
         {
-            out += fmt::format("<error: {}>", expression);
+            try
+            {
+                out += session.get_local_value(0, expression).value;
+            }
+            catch (const std::exception &)
+            {
+                out += fmt::format("<error: {}>", expression);
+            }
         }
         i = close + 1;
     }

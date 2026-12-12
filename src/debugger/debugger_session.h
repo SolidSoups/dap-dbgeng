@@ -139,6 +139,22 @@ class debugger_session
     std::vector<module_info> get_modules();
     std::string guess_owning_module(const std::string &source_path);
 
+    // Data model (debugger_session_model.cpp) -------------------------------------
+    // Values read the way `dx` reads them, with natvis applied. All calls run on
+    // the dispatcher thread; handles stay valid until invalidate_model_handles().
+    bool model_available();
+    std::vector<model_value> get_model_locals(std::uint32_t frame_number);
+    model_value evaluate_model(std::uint32_t frame_number, const std::string &expression);
+    std::vector<model_value> get_model_children(std::uint64_t handle);
+    // Thread-safe: marks every handle stale; they are released on the next
+    // data model call (which runs on the dispatcher thread).
+    void invalidate_model_handles();
+
+    // Memory ------------------------------------------------------------------------
+    // Unloads every module's symbols (they reload lazily on next use). Frees the
+    // memory the engine's symbol cache holds.
+    void unload_all_symbols();
+
     // The last exception event observed, if any (valid while stopped on it).
     std::optional<last_exception_info> get_last_exception() const
     {
@@ -228,8 +244,20 @@ class debugger_session
     event_callbacks *event_callbacks_ = nullptr;
     output_callbacks *output_callbacks_ = nullptr;
 
+    // Data model state (debugger_session_model.cpp). shared_ptr so the type can
+    // stay incomplete here; released before the engine in the destructor.
+    struct model_state;
+    std::shared_ptr<model_state> model_;
+    std::atomic<bool> model_handles_stale_{false};
+    bool visualizers_attempted_ = false;
+    model_state *ensure_model();
+    void release_stale_model_handles();
+    void ensure_visualizers();
+
     bool disposed_ = false;
     bool terminate_debuggee_on_dispose_ = true;
+    // Set for attached processes: dispose detaches instead of terminating.
+    bool detach_debuggee_on_dispose_ = false;
     bool is_kernel_ = false;
     std::uint64_t process_server_handle_ = 0;
 

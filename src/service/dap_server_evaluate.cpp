@@ -50,12 +50,11 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
         context = it->second;
     }
 
-    if (arguments.context == protocol::EvaluateArgumentsContext::Hover)
+    const bool is_hover = arguments.context == protocol::EvaluateArgumentsContext::Hover;
+    if (is_hover && !context.has_value())
     {
-        protocol::EvaluateResponse response;
-        response.body.result = std::string{};
-        response.body.variables_reference = 0;
-        send_response(request.seq, request.command, std::move(response));
+        // Hover needs a frame to resolve names in.
+        send_error_response(request.seq, request.command, "Hover evaluation requires a frameId.");
         return;
     }
 
@@ -65,6 +64,72 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
             request.seq, request.command,
             "The debuggee is currently running. Wait until execution stops before evaluating commands.");
         return;
+    }
+
+    // Hover, watch and clipboard are C++ expressions: read them through the data
+    // model first, so natvis applies (FString text, TArray elements) and the
+    // result can be expanded. Hover never falls back to command execution:
+    // hovering a word like "g" or "bc" must not run it as an engine command.
+    const bool expression_context = context.has_value() &&
+                                    (is_hover || arguments.context == protocol::EvaluateArgumentsContext::Watch ||
+                                     arguments.context == protocol::EvaluateArgumentsContext::Clipboard);
+    if (expression_context)
+    {
+        debugger::debugger_session &model_session = require_debugger_session();
+        try
+        {
+            const std::optional<debugger::model_value> value =
+                dispatcher_.invoke([&]() -> std::optional<debugger::model_value> {
+                    if (!model_session.model_available())
+                    {
+                        return std::nullopt;
+                    }
+                    const std::uint32_t original_thread_id = model_session.get_current_thread_id();
+                    model_session.set_current_thread(static_cast<std::uint32_t>(context->thread_id));
+                    try
+                    {
+                        debugger::model_value result = model_session.evaluate_model(context->frame_number, expression);
+                        model_session.set_current_thread(original_thread_id);
+                        return result;
+                    }
+                    catch (...)
+                    {
+                        model_session.set_current_thread(original_thread_id);
+                        throw;
+                    }
+                });
+            if (value.has_value())
+            {
+                const frame_context frame{context->thread_id, context->frame_number, std::nullopt};
+                const protocol::Variable variable = create_model_variable(*value, frame, std::string{});
+                protocol::EvaluateResponse response;
+                response.body.result = value->value.empty() ? "(no value)" : value->value;
+                if (!value->type.empty())
+                {
+                    response.body.type = value->type;
+                }
+                response.body.variables_reference = variable.variables_reference;
+                response.body.memory_reference = variable.memory_reference;
+                send_response(request.seq, request.command, std::move(response));
+                return;
+            }
+        }
+        catch (const std::exception &exception)
+        {
+            if (is_hover)
+            {
+                send_error_response(
+                    request.seq, request.command,
+                    util::debugger_session_dispatcher::unwrap_failure_message(exception, exception.what()));
+                return;
+            }
+            // Watch / clipboard: fall through to the symbol-group and command path.
+        }
+        if (is_hover)
+        {
+            send_error_response(request.seq, request.command, "The debugger data model is not available for hover.");
+            return;
+        }
     }
 
     if (util::windbg_command_classifier::is_execution_control_command(expression))

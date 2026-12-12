@@ -236,6 +236,11 @@ void debugger_session::attach_process_native(std::uint64_t process_server_handle
     // ConnectProcessServer handle for a remote (dbgsrv) target.
     check_hr(client_->AttachProcess(process_server_handle, static_cast<ULONG>(process_id), DEBUG_ATTACH_DEFAULT),
              "Could not attach to target process");
+    // An attached process was running before us and must outlive us: if the
+    // client goes away without a disconnect request (editor closed, client
+    // crash), detach on dispose instead of killing it.
+    terminate_debuggee_on_dispose_ = false;
+    detach_debuggee_on_dispose_ = true;
 }
 
 void debugger_session::attach_remote(const std::string &connection_string, int process_id)

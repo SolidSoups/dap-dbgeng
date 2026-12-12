@@ -50,6 +50,20 @@ struct variable_node
     std::vector<variable_node> children;
 };
 
+// A value read through the debugger data model (the engine behind `dx`), so
+// natvis visualizers apply: FString shows its text, TArray its elements.
+// `handle` is nonzero when the value has children; pass it to
+// debugger_session::get_model_children while the target is still stopped.
+struct model_value
+{
+    std::string name;
+    std::string value;
+    std::string type;
+    std::uint64_t handle = 0;
+    std::uint64_t address = 0;
+    std::uint32_t size = 0;
+};
+
 // A loaded module as reported by the engine.
 struct module_info
 {

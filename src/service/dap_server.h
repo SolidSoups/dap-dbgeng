@@ -3,6 +3,7 @@
 #include "debugger/debugger_session.h"
 #include "transport/dap_message_writer.h"
 #include "util/debugger_session_dispatcher.h"
+#include "util/hit_condition.h"
 
 namespace dap_dbgeng::service
 {
@@ -244,7 +245,9 @@ class dap_server : public protocol::dap_service
     {
         locals,
         registers,
-        structure
+        structure,
+        // Children read lazily through the data model (natvis applied).
+        model
     };
     struct frame_context
     {
@@ -258,6 +261,11 @@ class dap_server : public protocol::dap_service
         std::uint32_t frame_number = 0;
         variable_container_kind kind = variable_container_kind::locals;
         std::vector<protocol::Variable> variables;
+        // model kind: the session's handle for the parent value, whether its
+        // children were fetched yet, and the parent's access path.
+        std::uint64_t model_handle = 0;
+        bool loaded = true;
+        std::string evaluate_name;
     };
     void register_frames(int thread_id, const std::vector<debugger::stack_frame_info> &frames);
     int create_variables_reference(const frame_context &context, variable_container_kind kind,
@@ -268,6 +276,12 @@ class dap_server : public protocol::dap_service
     // structs expand. evaluate_name is the full access path (e.g. "t.origin.x").
     protocol::Variable build_variable_tree(const debugger::variable_node &node, const frame_context &context,
                                            const std::string &parent_evaluate_name);
+    // Converts a data model value into a protocol::Variable. A value with
+    // children gets a lazy model container: its children are read only when the
+    // client expands it (handle_variables_request).
+    protocol::Variable create_model_variable(const debugger::model_value &value, const frame_context &context,
+                                             const std::string &parent_evaluate_name);
+    static std::string join_evaluate_name(const std::string &parent, const std::string &name);
     // Assigns one field of a struct-kind variable container by its full access
     // path (the child's evaluate_name), via the debugger's native symbol-group
     // write, then refreshes that child in the cached container.
@@ -379,6 +393,11 @@ class dap_server : public protocol::dap_service
     std::map<int, std::string> conditional_breakpoint_conditions_by_id_;
     // Logpoint message by engine id; cleared with the conditions above.
     std::map<int, std::string> logpoint_messages_by_id_;
+    // Hit condition and hits so far (after the condition passed) by engine id;
+    // cleared with the conditions above, so re-sending a file's breakpoints
+    // restarts the counts.
+    std::map<int, util::hit_condition> hit_conditions_by_id_;
+    std::map<int, std::uint64_t> hit_counts_by_id_;
     std::map<std::string, std::vector<int>> conditional_breakpoint_ids_by_path_;
 
     std::mutex pending_thread_events_gate_;

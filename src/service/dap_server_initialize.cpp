@@ -23,7 +23,7 @@ void dap_server::handle_initialize_request(const protocol::InitializeRequest &re
     capabilities.supports_evaluate_for_hovers = false;
     capabilities.supports_exception_info_request = true;
     capabilities.supports_function_breakpoints = true;
-    capabilities.supports_hit_conditional_breakpoints = false;
+    capabilities.supports_hit_conditional_breakpoints = true;
     capabilities.supports_instruction_breakpoints = true;
     capabilities.supports_log_points = true;
     capabilities.supports_modules_request = true;

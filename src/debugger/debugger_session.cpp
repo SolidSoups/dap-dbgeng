@@ -380,6 +380,9 @@ debugger_session::~debugger_session()
         return;
     }
 
+    // Model objects belong to the engine; drop them while it is still alive.
+    model_.reset();
+
     if (client_ != nullptr)
     {
         client_->SetEventCallbacks(nullptr);
@@ -389,6 +392,12 @@ debugger_session::~debugger_session()
     if (terminate_debuggee_on_dispose_ && client_ != nullptr)
     {
         client_->EndSession(DEBUG_END_ACTIVE_TERMINATE);
+    }
+    else if (detach_debuggee_on_dispose_ && client_ != nullptr)
+    {
+        // Removes breakpoints and resumes the target. Harmless if a disconnect
+        // request already detached.
+        client_->EndSession(DEBUG_END_ACTIVE_DETACH);
     }
 
     try

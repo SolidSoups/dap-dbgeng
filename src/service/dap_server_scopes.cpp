@@ -23,22 +23,61 @@ void dap_server::handle_scopes_request(const protocol::ScopesRequest &request)
 
     using named_values = std::vector<debugger::named_value_info>;
     using variable_tree = std::vector<debugger::variable_node>;
-    std::pair<variable_tree, named_values> values = read_session_data_or_default<>(
-        [this, &context](debugger::debugger_session &session) {
-            variable_tree locals = dispatcher_.invoke([&]() { return session.get_locals_tree(context.frame_number); });
-            named_values registers = dispatcher_.invoke([&]() { return session.get_registers(context.frame_number); });
-            return std::make_pair(std::move(locals), std::move(registers));
-        },
-        std::make_pair(variable_tree{}, named_values{}));
+    using model_values = std::vector<debugger::model_value>;
 
-    const variable_tree &locals = values.first;
-    const named_values &registers = values.second;
+    // Locals through the data model (natvis applied, children read lazily);
+    // the symbol-group tree only when the data model is unavailable or fails.
+    struct scope_values
+    {
+        std::optional<model_values> model_locals;
+        variable_tree locals;
+        named_values registers;
+    };
+    scope_values values = read_session_data_or_default<>(
+        [this, &context](debugger::debugger_session &session) {
+            scope_values result;
+            result.model_locals = dispatcher_.invoke([&]() -> std::optional<model_values> {
+                if (!session.model_available())
+                {
+                    return std::nullopt;
+                }
+                try
+                {
+                    return session.get_model_locals(context.frame_number);
+                }
+                catch (const std::exception &exception)
+                {
+                    spdlog::warn("Data model locals failed, using symbol groups: {}", exception.what());
+                    return std::nullopt;
+                }
+            });
+            if (!result.model_locals.has_value())
+            {
+                result.locals = dispatcher_.invoke([&]() { return session.get_locals_tree(context.frame_number); });
+            }
+            result.registers = dispatcher_.invoke([&]() { return session.get_registers(context.frame_number); });
+            return result;
+        },
+        scope_values{});
+
+    const named_values &registers = values.registers;
 
     std::vector<protocol::Variable> local_variables;
-    local_variables.reserve(locals.size());
-    for (const auto &value : locals)
+    if (values.model_locals.has_value())
     {
-        local_variables.push_back(build_variable_tree(value, context, std::string{}));
+        local_variables.reserve(values.model_locals->size());
+        for (const auto &value : *values.model_locals)
+        {
+            local_variables.push_back(create_model_variable(value, context, std::string{}));
+        }
+    }
+    else
+    {
+        local_variables.reserve(values.locals.size());
+        for (const auto &value : values.locals)
+        {
+            local_variables.push_back(build_variable_tree(value, context, std::string{}));
+        }
     }
     std::vector<protocol::Variable> register_variables;
     register_variables.reserve(registers.size());
@@ -50,7 +89,7 @@ void dap_server::handle_scopes_request(const protocol::ScopesRequest &request)
     protocol::Scope locals_scope =
         create_scope("Locals", protocol::ScopePresentationHint::Locals,
                      create_variables_reference(context, variable_container_kind::locals, local_variables),
-                     static_cast<int>(locals.size()), context.source);
+                     static_cast<int>(local_variables.size()), context.source);
     protocol::Scope registers_scope =
         create_scope("Registers", protocol::ScopePresentationHint::Registers,
                      create_variables_reference(context, variable_container_kind::registers, register_variables),

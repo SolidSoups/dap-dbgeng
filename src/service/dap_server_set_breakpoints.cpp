@@ -1,6 +1,7 @@
 #include "service/dap_server.h"
 
 #include "util/string_utils.h"
+#include "util/hit_condition.h"
 
 #include "util/debugger_session_dap_factory.h"
 
@@ -64,10 +65,9 @@ namespace
 {
 bool has_unsupported_options(const protocol::SourceBreakpoint &breakpoint)
 {
-    // logMessage is supported: the hit is logged and auto-continued by
-    // dap_server::try_auto_continue_conditional_breakpoint_hit.
-    return breakpoint.column.has_value() || !util::is_blank(breakpoint.hit_condition) ||
-           !util::is_blank(breakpoint.mode);
+    // logMessage and hitCondition are supported: both are applied on each hit
+    // by dap_server::try_auto_continue_conditional_breakpoint_hit.
+    return breakpoint.column.has_value() || !util::is_blank(breakpoint.mode);
 }
 
 parsed_source_breakpoint parse_source_breakpoint(const protocol::SourceBreakpoint &breakpoint)
@@ -75,8 +75,16 @@ parsed_source_breakpoint parse_source_breakpoint(const protocol::SourceBreakpoin
     if (has_unsupported_options(breakpoint))
     {
         return parsed_source_breakpoint{breakpoint, std::nullopt,
-                                        "Hit-count, logpoint, mode, and column source breakpoints are not supported.",
-                                        true};
+                                        "Mode and column source breakpoints are not supported.", true};
+    }
+
+    if (!util::is_blank(breakpoint.hit_condition) && !util::parse_hit_condition(*breakpoint.hit_condition))
+    {
+        return parsed_source_breakpoint{
+            breakpoint, std::nullopt,
+            fmt::format("Hit condition '{}' is not valid. Use N, == N, >= N, > N, < N, <= N or % N.",
+                        *breakpoint.hit_condition),
+            false};
     }
 
     if (breakpoint.line <= 0 || breakpoint.line > std::numeric_limits<int>::max())
