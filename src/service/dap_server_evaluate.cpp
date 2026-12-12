@@ -73,6 +73,7 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
     const bool expression_context = context.has_value() &&
                                     (is_hover || arguments.context == protocol::EvaluateArgumentsContext::Watch ||
                                      arguments.context == protocol::EvaluateArgumentsContext::Clipboard);
+    std::string model_error;
     if (expression_context)
     {
         debugger::debugger_session &model_session = require_debugger_session();
@@ -123,7 +124,8 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
                     util::debugger_session_dispatcher::unwrap_failure_message(exception, exception.what()));
                 return;
             }
-            // Watch / clipboard: fall through to the symbol-group and command path.
+            // Watch / clipboard: fall through to the symbol-group path.
+            model_error = util::debugger_session_dispatcher::unwrap_failure_message(exception, exception.what());
         }
         if (is_hover)
         {
@@ -142,12 +144,17 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
 
     // Watch and clipboard entries are C++ expressions ("t.origin.x"), resolved
     // through the frame's scope symbol group like setExpression; everything
-    // else (Debug Console) stays a raw engine command. A watch that does not
-    // resolve as an expression falls back to command execution, so native
-    // commands typed into the Watch pane keep working.
-    const bool prefer_expression =
-        context.has_value() && (arguments.context == protocol::EvaluateArgumentsContext::Watch ||
-                                arguments.context == protocol::EvaluateArgumentsContext::Clipboard);
+    // else (Debug Console) stays a raw engine command. A watch never falls back
+    // to running its text as a command: a watch of "bc *" cleared every
+    // breakpoint. Engine commands belong in the Debug Console (repl).
+    const bool is_watch_or_clipboard = arguments.context == protocol::EvaluateArgumentsContext::Watch ||
+                                       arguments.context == protocol::EvaluateArgumentsContext::Clipboard;
+    const bool prefer_expression = context.has_value() && is_watch_or_clipboard;
+    if (is_watch_or_clipboard && !context.has_value())
+    {
+        send_error_response(request.seq, request.command, "Watch evaluation requires a frameId.");
+        return;
+    }
 
     debugger::debugger_session &session = require_debugger_session();
     try
@@ -172,7 +179,9 @@ void dap_server::handle_evaluate_request(const protocol::EvaluateRequest &reques
                     }
                     catch (const std::exception &)
                     {
-                        // Fall through to command execution.
+                        throw std::runtime_error(model_error.empty()
+                                                     ? fmt::format("Could not evaluate '{}'.", expression)
+                                                     : model_error);
                     }
                 }
                 if (!resolved)

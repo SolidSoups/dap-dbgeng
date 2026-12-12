@@ -30,7 +30,16 @@ void dap_server::handle_continue_request(const protocol::ContinueRequest &reques
     try
     {
         dispatcher_.invoke([&]() {
-            session.set_current_thread(static_cast<std::uint32_t>(thread_id));
+            // Continue resumes every thread, so the id only picks the engine's
+            // current thread. It may have exited (a pause stops on an injected
+            // break-in thread that is gone after the stop): ignore that.
+            try
+            {
+                session.set_current_thread(static_cast<std::uint32_t>(thread_id));
+            }
+            catch (const std::exception &)
+            {
+            }
             return 0;
         });
         is_execution_running_.store(true);

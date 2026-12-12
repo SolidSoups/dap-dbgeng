@@ -96,6 +96,22 @@ dap_server::dap_server(transport::dap_message_writer &writer) : writer_(writer)
 
 dap_server::~dap_server()
 {
+    // The client went away without a disconnect (Neovim closed or crashed). If
+    // the target is running, the dispatcher thread is blocked inside
+    // wait_for_event and the dispatcher-bound teardown below would wait for the
+    // target's next debug event: the adapter stays attached, and a breakpoint
+    // hit in that window freezes the target with no client. Break in first,
+    // as disconnect does. Kernel targets keep their own disconnect path.
+    if (debugger_session_ != nullptr && !debugger_session_->is_kernel() && is_execution_running_.load())
+    {
+        try
+        {
+            debugger_session_->interrupt();
+        }
+        catch (...)
+        {
+        }
+    }
     dispose_debugger_session();
     join_wait_loop();
 }

@@ -4,6 +4,13 @@
 
 namespace dap_dbgeng::debugger
 {
+namespace
+{
+// Above this many loaded modules, a source breakpoint whose module can't be
+// guessed is left unverified instead of searched for in every module.
+constexpr std::size_t kMaxModulesForBareSourceSearch = 64;
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Breakpoints
 // ---------------------------------------------------------------------------
@@ -128,6 +135,23 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
         execute_command_with_output(fmt::format("ld {}", owning_module), /*suppress_output_events=*/true);
     }
 
+    // No module owns the path (a plugin not loaded yet, a file outside the
+    // target). The bare search would still load every module's symbols: on an
+    // Unreal editor that ran 4+ minutes to 3.6 GB and blocked every later
+    // request. SYMOPT_NO_UNQUALIFIED_LOADS does not cover line lookups. Leave
+    // the breakpoint unverified instead; small targets keep the bare search.
+    bool skip_bare_search = false;
+    if (owning_module.empty())
+    {
+        try
+        {
+            skip_bare_search = get_modules().size() > kMaxModulesForBareSourceSearch;
+        }
+        catch (const std::exception &)
+        {
+        }
+    }
+
     // Distinct by (line, condition), only lines > 0, preserving first occurrence.
     std::vector<source_breakpoint_spec> distinct;
     {
@@ -149,6 +173,16 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
 
     for (const auto &breakpoint : distinct)
     {
+        if (skip_bare_search)
+        {
+            source_breakpoint_result result;
+            result.line = breakpoint.line;
+            result.verified = false;
+            result.message = "No loaded module matches this file's folders. If its module loads later, set the "
+                             "breakpoint again then.";
+            configured_breakpoints[spec_key(breakpoint)] = std::move(result);
+            continue;
+        }
         const std::vector<int> before_ids = get_configured_breakpoint_ids();
 
         // CreateSourceBreakpointCommand: bu `[module!]path:line`. A condition is not
