@@ -212,7 +212,27 @@ void debugger_session::attach(int process_id)
     // process_server_handle_ is 0 unless a process server was connected, which
     // is exactly what a local attach needs.
     attach_process_native(process_server_handle_, process_id);
+    last_exception_.reset();
     wait_for_event();
+
+    // The first wait ends at the attach's process event, before Windows has
+    // reported the target's modules (1 module known on a test program, against
+    // all of them at the break-in). Breakpoints set now cannot find their module
+    // and fall back to an unqualified search: on an Unreal editor dbgeng then
+    // tried each one against all ~850 modules as they loaded, ran to 5 GB and
+    // crashed. Wait on to the break-in exception, which follows the last
+    // module load. If it never comes, stop the target ourselves.
+    if (!last_exception_.has_value())
+    {
+        constexpr std::uint32_t kAttachBreakTimeoutMs = 30000;
+        check_hr(control_->SetExecutionStatus(DEBUG_STATUS_GO), "Could not resume to the attach break");
+        wait_for_event(kAttachBreakTimeoutMs);
+        if (!last_exception_.has_value())
+        {
+            interrupt();
+            wait_for_event();
+        }
+    }
 }
 
 std::optional<std::uint32_t> debugger_session::try_find_process_id_by_executable_name(
