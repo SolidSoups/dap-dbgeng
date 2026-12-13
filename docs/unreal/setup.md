@@ -48,14 +48,10 @@ git clone https://github.com/SolidSoups/windows-nvim.git $env:LOCALAPPDATA\nvim
 
 Start `nvim` once and let lazy.nvim install the plugins (nvim-dap and nvim-dap-view among them).
 
-**Adapter path.** `lua/plugins/dap.lua` names the adapter exe in `dap.adapters.dbgeng`. If it's still the
-hardcoded `C:/Users/elima/...` path, change it so it works under any user name:
-
-```lua
-command = vim.fn.expand("~/src/dap-dbgeng/build/windows-x64-release/src/dap-dbgeng.exe"),
-```
-
-`expand("~")` turns into your user folder, so the same config works on every machine that follows step 2.
+**Adapter path.** `lua/plugins/dap.lua` finds the adapter at
+`~/src/dap-dbgeng/build/windows-x64-release/src/dap-dbgeng.exe` (`dap.adapters.dbgeng`). `~` is your user
+folder, so it works under any user name as long as you cloned to the place in step 2. Cloned somewhere else?
+Change that `command` line.
 
 Nothing else in the config is machine-specific for debugging. `dbgengPath` points at `C:/Windows/System32`, which is
 the same everywhere.
