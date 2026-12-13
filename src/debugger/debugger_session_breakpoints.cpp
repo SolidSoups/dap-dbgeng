@@ -84,12 +84,31 @@ std::string debugger_session::guess_owning_module(const std::string &source_path
     }
     // `current` now holds the file name; only folders are candidates.
 
+    // A module built in a configuration other than the engine's carries it in
+    // its file name: a DebugGame editor loads the game module as
+    // UnrealEditor-DarkSwarm-Win64-DebugGame.dll, which dbgeng names
+    // UnrealEditor_DarkSwarm_Win64_DebugGame. Strip that before matching.
+    auto base_name = [](std::string name) {
+        static const char *const kConfigSuffixes[] = {"_WIN64_DEBUGGAME", "_WIN64_DEBUG", "_WIN64_DEVELOPMENT",
+                                                      "_WIN64_TEST", "_WIN64_SHIPPING"};
+        for (const char *suffix : kConfigSuffixes)
+        {
+            const std::string s(suffix);
+            if (name.size() > s.size() && name.compare(name.size() - s.size(), s.size(), s) == 0)
+            {
+                name.erase(name.size() - s.size());
+                break;
+            }
+        }
+        return name;
+    };
+
     for (auto folder = folders.rbegin(); folder != folders.rend(); ++folder)
     {
         const std::string suffix = "_" + *folder;
         for (const module_info &module : modules)
         {
-            const std::string name = to_upper_invariant(module.name);
+            const std::string name = base_name(to_upper_invariant(module.name));
             if (name == *folder ||
                 (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0))
             {

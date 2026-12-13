@@ -98,6 +98,15 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             return DEBUG_STATUS_NO_CHANGE;
         }
+        // 0x406D1388 is the MSVC thread-naming exception: a program raises it to
+        // tell an attached debugger a thread's name and catches it itself. Unreal
+        // does this for every thread it creates, so starting PIE stopped in
+        // KERNELBASE!RaiseException. Pass it to the program's own handler, as
+        // Visual Studio does.
+        if (first_chance != 0 && exception->ExceptionCode == 0x406D1388u)
+        {
+            return DEBUG_STATUS_GO_NOT_HANDLED;
+        }
         // Remember the event so an exceptionInfo request can describe the
         // stop. Set on the dispatcher thread (inside WaitForEvent), read
         // there too via dispatcher-marshaled calls; resuming clears it.

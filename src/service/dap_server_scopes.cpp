@@ -95,8 +95,18 @@ void dap_server::handle_scopes_request(const protocol::ScopesRequest &request)
                      create_variables_reference(context, variable_container_kind::registers, register_variables),
                      static_cast<int>(registers.size()), std::nullopt);
 
+    // A scope with nothing to read (Locals in a frame without symbols, such as
+    // KERNELBASE!RaiseException) gets variablesReference 0, and clients such as
+    // nvim-dap-view request it anyway and show an error. Leave it out instead.
     protocol::ScopesResponse response;
-    response.body.scopes = {std::move(locals_scope), std::move(registers_scope)};
+    if (locals_scope.variables_reference != 0)
+    {
+        response.body.scopes.push_back(std::move(locals_scope));
+    }
+    if (registers_scope.variables_reference != 0)
+    {
+        response.body.scopes.push_back(std::move(registers_scope));
+    }
     send_response(request.seq, request.command, std::move(response));
 }
 } // namespace dap_dbgeng::service
