@@ -34,6 +34,7 @@ the editor. The fork fixes those and more; [changes.md](changes.md) lists each.
 | Neovim config | `github.com/SolidSoups/windows-nvim`: `lua/plugins/dap.lua` (adapter, keys, panels) and `lua/config/unreal.lua` (`:UnrealAttach`, build commands, editor launch) |
 | Unreal → Neovim file opening | `NeovimSourceCodeAccess` editor plugin, source in the Neovim config under `unreal/` |
 | Test scripts | `tools/unreal/` in this repo |
+| Working notes: every measurement, root cause and dead end, in more detail than these pages | `notes/unreal-neovim/` in the Neovim config (start with its `CLAUDE.md`) |
 
 ## Status (2026-12-13)
 
