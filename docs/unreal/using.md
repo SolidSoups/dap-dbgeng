@@ -1,0 +1,105 @@
+# Using it
+
+The keys and commands come from the Neovim config (`lua/plugins/dap.lua`, `lua/config/unreal.lua`).
+
+## What you have
+
+- **Attach and detach** to a running editor in a few seconds. The editor's memory is untouched. The adapter stays
+  under 0.25 GB in normal use and is capped at 5 GB (it aborts its own symbol search at 4 GB).
+- **Breakpoints** in engine and game source, with **conditions**, **hit counts** and **logpoints** that print values
+  without stopping.
+- **Readable Unreal types** wherever values show: `FString` as `"Engine"`, `TArray` as `Num=1, Max=4` with its
+  elements as children, plus `[Raw View]` for the real fields. This comes from the engine's own `Unreal.natvis`,
+  which the adapter loads by itself.
+- **Hover** over a name for its value. Hover only evaluates C++, so hovering `g` or `bc` can't run a debugger
+  command.
+- **Watches**, **locals**, **threads and call stacks**, and a **Debug Console** (Repl) for raw debugger commands.
+- **Safe exits**: closing Neovim, `:UnrealDetach`, or Neovim crashing all leave the editor running, even when it's
+  stopped at a breakpoint.
+
+## Keys
+
+| Key | Fallback | Does |
+|---|---|---|
+| `F5` | `<leader>dc` | Continue; with no session, attach to the running editor (`:UnrealAttach`) |
+| `Shift+F5` | `<leader>dd` | Detach, editor keeps running |
+| `F6` | `<leader>dp` | Pause the editor |
+| `F9` | `<leader>db` | Toggle breakpoint |
+| `Shift+F9` | `<leader>dB` | Conditional breakpoint (prompts for a C++ condition) |
+| | `<leader>dH` | Hit-count breakpoint (prompts: `20`, `>= 20`, `% 10`, …) |
+| | `<leader>dl` | Logpoint (prompts for a message; `{expr}` prints a value) |
+| `F10` | `<leader>dn` | Step over |
+| `F11` | `<leader>di` | Step into (needs the Windows Terminal change in [setup.md](setup.md#4-windows-terminal-give-f11-back-to-neovim)) |
+| `Shift+F11` | `<leader>do` | Step out |
+| | `<leader>dh` | Value under the cursor in a float |
+| | `<leader>dw` | Add the word under the cursor to Watches |
+| | `<leader>dv` | Show or hide the debug panels |
+
+Inside the panels (dap-view): `]v` / `[v` switch panels, `g?` lists the keys.
+
+| Panel | Keys |
+|---|---|
+| Scopes | `<CR>` expand, `s` set value |
+| Watches | `i` / `a` add, `e` edit, `d` delete, `c` copy value, `s` set value, `<CR>` expand |
+| Breakpoints | `<CR>` jump, `d` delete, `i` toggle, `s` set condition, `m` set log message |
+| Threads | `<CR>` jump to frame, `f` filter, `t` show or hide library frames |
+| Repl | debugger commands (`ld UnrealEditor_Engine`, `k`, `lm`, …) |
+
+Commands: `:UnrealAttach`, `:UnrealDetach`, `:UnrealBuildDebug` (build, launch, and attach from the editor's first
+moment so startup code can be debugged), and the `<leader>u` menu's Attach Debugger.
+
+## Breakpoints
+
+Set them before or after attaching; both work. A filled `●` is verified. A hollow `○` means the adapter couldn't
+place it; hover it in the Breakpoints panel for the reason:
+
+- "No loaded module matches this file's folders": the module isn't loaded yet (a plugin that loads later). Toggle
+  the breakpoint again once it has loaded.
+- "Hit condition … is not valid": use `N`, `== N`, `>= N`, `> N`, `< N`, `<= N` or `% N`.
+
+The adapter places a breakpoint by guessing its module from the file's folders: `Runtime/Slate/...` →
+`UnrealEditor_Slate`, `Source/DarkSwarm/...` → `UnrealEditor_DarkSwarm` (DebugGame suffixes like `_Win64_DebugGame`
+are handled). A file in a folder that doesn't match its module's name won't verify; see
+[troubleshooting.md](troubleshooting.md#breakpoint-stays-hollow).
+
+**Hit counts** follow Visual Studio's rules. `20` (or `== 20`) stops on the 20th hit only. `>= 20` stops on every
+hit from the 20th on. `% 10` stops on every 10th. With a condition too, only hits where the condition is true count.
+The count restarts when you set the breakpoint again or attach again.
+
+**Logpoints** print to the Repl panel and keep running: `Tick {TickType}` prints `Tick PlatformAndInput (0x2)`. Use
+`{{` and `}}` for literal braces. Combine one with a hit count (`% 10`) to sample a hot line.
+
+**Conditions and `{expr}`** read memory only. They can't call functions: `{Target.IsValid()}` prints
+`<error: ...>`. Read the fields the function would check instead (`{Target.Actor.DebugPtr}`).
+
+## Hover and watches
+
+They take C++ expressions in the stopped frame: locals, `this->SlateWindows`, member chains, casts. Function calls
+(`Actor->GetName()`) are untested; read fields or expand the value instead. A global from a module whose symbols
+aren't loaded needs the module name: `UnrealEditor_Core!GEngineIni`, `UnrealEditor_Engine!GWorld`.
+
+Watches never run debugger commands; a typo in a watch only shows an error. Debugger commands go in the Repl.
+
+## Pause
+
+`F6` stops the editor on a thread Windows injects for the break, which has no source. Open the Threads panel and
+pick the game thread (its stack runs through `FEngineLoop::Tick`), then step or inspect from there.
+
+## Habits that keep the editor alive
+
+1. **Every hit of any breakpoint is a real stop**, conditions, hit counts and logpoints included: the adapter stops
+   the editor, checks, and resumes. On a once-per-frame line in a background editor that came to about 6 hits per
+   second. Prefer lines that run a few times, sample hot lines with `% N`, and remove them when done.
+2. **Prefer plain breakpoints in hot game code for now.** A crash after a conditional breakpoint is still open
+   ([troubleshooting.md](troubleshooting.md#editor-crashes-after-a-conditional-breakpoint)). For a condition that
+   matters, put it in code: `if (…) { UE_DEBUG_BREAK(); }`.
+3. **Detach instead of closing the editor from the debugger.** `Shift+F5` or quitting Neovim leaves it running.
+   Never end `dap-dbgeng.exe` from Task Manager while the editor is stopped at a breakpoint: the editor crashes later
+   when it resumes, and nothing can save it. A frozen editor that was paused (not at a breakpoint) can be rescued
+   ([troubleshooting.md](troubleshooting.md#editor-frozen-after-the-adapter-died)).
+4. **One editor at a time.** `:UnrealAttach` attaches to the first editor it finds.
+5. **Breakpoints in headers** land in one module only. If a template or inline function in a header doesn't stop,
+   set the breakpoint in the `.cpp` that calls it.
+6. **Debug startup code with `:UnrealBuildDebug`** instead of attaching after the editor is up.
+7. **Expect the first stop in a module to take a moment** while its symbols load. Later stops in the same module
+   are instant (about 0.01 s of adapter work per stop).

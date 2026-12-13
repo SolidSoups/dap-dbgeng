@@ -1,0 +1,11 @@
+# test programs and their output
+*.exe
+*.pdb
+*.obj
+*.ilk
+out_*.txt
+mt_*.txt
+race_*.txt
+rip_out.txt
+dbgeng_stderr.txt
+__pycache__/
