@@ -9,3 +9,4 @@ race_*.txt
 rip_out.txt
 dbgeng_stderr.txt
 __pycache__/
+logs/

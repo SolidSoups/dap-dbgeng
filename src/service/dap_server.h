@@ -384,6 +384,16 @@ class dap_server : public protocol::dap_service
     // Engine id of a logpoint hit whose message is still to be logged (-1: none).
     // Set in the Breakpoint callback, taken by the wait loop.
     std::atomic<int> pending_logpoint_id_{-1};
+    // A logpoint's silent stop runs from its Breakpoint callback until the wait
+    // loop resumes. SetInterrupt during that window is lost (nothing runs to be
+    // interrupted), and a pause or breakpoint update waiting for the break hung
+    // forever (2026-12-14, editor test with a slow logpoint). So during the window
+    // request_interrupt() claims the silent stop instead, and the wait loop hands
+    // it over rather than resuming.
+    std::mutex silent_stop_gate_;
+    bool in_silent_stop_ = false;
+    bool silent_stop_claimed_ = false;
+    void request_interrupt(debugger::debugger_session &session);
 
     bool detach_on_disconnect_ = false;
     bool terminate_debuggee_on_disconnect_ = false;

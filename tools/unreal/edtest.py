@@ -1,0 +1,520 @@
+"""Logpoint + breakpoint scenarios against a live Unreal editor, the way Neovim drives the adapter.
+
+usage: python -I -X utf8 edtest.py <editor pid> scenario ...   (or "all")
+
+Every scenario runs in its own adapter process and starts from the editor running with no breakpoints.
+Per scenario, logs/<run>/<scenario>.dap.jsonl holds every DAP message (with time), <scenario>.stderr.txt the
+adapter's stderr. summary.log holds one line per check. A scenario that fails, times out or throws still
+detaches, checks the editor, and the next scenario starts clean. If the editor dies, the run stops: the rest
+would test nothing.
+"""
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+ADAPTER = os.environ.get("DAPDBGENG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build", "windows-x64-release", "src", "dap-dbgeng.exe"))
+ENGINE = r"C:\Program Files\Epic Games\UE_5.8\Engine\Source\Runtime"
+SLATE = ENGINE + r"\Slate\Private\Framework\Application\SlateApplication.cpp"
+SLEEP = ENGINE + r"\Core\Private\Windows\WindowsPlatformProcess.cpp"
+L_LOG = 1631      # FScopeLock in FSlateApplication::Tick, game thread, every frame (local TickType)
+L_LOG2 = 1648     # if (EnumHasAnyFlags(TickType, PlatformAndInput)), same function
+L_BP = 1640       # float DeltaTime = GetDeltaTime();
+L_BP2 = 1678      # LastTickTime = CurrentTime; in TickTime (called from Tick)
+L_SLEEP = 1876    # uint32 Milliseconds = ... in FWindowsPlatformProcess::SleepNoStats, many threads
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RUN = time.strftime("%H%M%S")
+LOGDIR = os.path.join(HERE, "logs", RUN)
+os.makedirs(LOGDIR, exist_ok=True)
+SUMMARY = open(os.path.join(LOGDIR, "summary.log"), "a", encoding="utf-8")
+T0 = time.time()
+
+
+def log(msg):
+    line = f"[{time.time() - T0:7.1f}s] {msg}"
+    print(line, flush=True)
+    SUMMARY.write(line + "\n")
+    SUMMARY.flush()
+
+
+# ---------------------------------------------------------------- process helpers
+def alive(pid):
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return False, None
+    code = wt.DWORD()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259, code.value
+
+
+def cpu_seconds(pid):
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None
+    c, e, k, u = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
+    ctypes.windll.kernel32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u))
+    ctypes.windll.kernel32.CloseHandle(h)
+    f = lambda t: (t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7
+    return f(k) + f(u)
+
+
+def responding(pid):
+    """Main window answers messages (SendMessageTimeout on the editor's top window, 2 s)."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cb(hwnd, _):
+        p = wt.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == pid and ctypes.windll.user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+
+    ctypes.windll.user32.EnumWindows(cb, 0)
+    if not found:
+        return None
+    res = ctypes.c_size_t()
+    ok = ctypes.windll.user32.SendMessageTimeoutW(found[0], 0, 0, 0, 0x0002, 2000, ctypes.byref(res))
+    return bool(ok)
+
+
+def editor_health(pid, label):
+    ok, code = alive(pid)
+    if not ok:
+        log(f"  HEALTH {label}: editor DEAD exit code {code:#x}" if code is not None else f"  HEALTH {label}: editor GONE")
+        return False
+    for attempt in range(3):
+        c0 = cpu_seconds(pid)
+        time.sleep(1.0)
+        c1 = cpu_seconds(pid)
+        r = responding(pid)
+        log(f"  HEALTH {label}: alive, cpu {c1 - c0:.2f}s/s, window responding={r}")
+        if r is not False and c1 - c0 > 0.01:
+            return True
+    log(f"  HEALTH {label}: editor FROZEN (not responding / no CPU)")
+    return False
+
+
+class PMC(ctypes.Structure):
+    _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD)] + [(n, ctypes.c_size_t) for n in (
+        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+        "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
+
+
+def private_gb(handle):
+    pmc = PMC()
+    pmc.cb = ctypes.sizeof(PMC)
+    ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb)
+    return pmc.PrivateUsage / 2**30
+
+
+# ---------------------------------------------------------------- DAP client with full logging
+class Dap:
+    def __init__(self, name):
+        self.name = name
+        self.trace = open(os.path.join(LOGDIR, f"{name}.dap.jsonl"), "w", encoding="utf-8")
+        self.proc = subprocess.Popen([ADAPTER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=open(os.path.join(LOGDIR, f"{name}.stderr.txt"), "wb"))
+        self.handle = int(self.proc._handle)
+        self.seq = 0
+        self.responses = {}
+        self.events = []
+        self.cv = threading.Condition()
+        self.lock = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _t(self, direction, msg):
+        with self.lock:
+            self.trace.write(json.dumps({"t": round(time.time() - T0, 3), "dir": direction, "msg": msg}) + "\n")
+            self.trace.flush()
+
+    def _read(self):
+        out = self.proc.stdout
+        while True:
+            header = b""
+            while not header.endswith(b"\r\n\r\n"):
+                ch = out.read(1)
+                if not ch:
+                    self._t("eof", {"exit": self.proc.poll()})
+                    with self.cv:
+                        self.cv.notify_all()
+                    return
+                header += ch
+            length = int(header.split(b"Content-Length:")[1].split(b"\r\n")[0])
+            msg = json.loads(out.read(length))
+            self._t("in", msg)
+            with self.cv:
+                if msg["type"] == "response":
+                    self.responses[msg["request_seq"]] = msg
+                elif msg["type"] == "event":
+                    self.events.append(msg)
+                self.cv.notify_all()
+
+    def request(self, command, args=None, timeout=20):
+        self.seq += 1
+        seq = self.seq
+        m = {"seq": seq, "type": "request", "command": command, "arguments": args or {}}
+        self._t("out", m)
+        body = json.dumps(m).encode()
+        try:
+            self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            self.proc.stdin.flush()
+        except OSError as e:
+            return {"success": False, "message": f"write failed: {e}"}
+        t = time.time()
+        with self.cv:
+            self.cv.wait_for(lambda: seq in self.responses or self.proc.poll() is not None, timeout)
+        r = self.responses.get(seq) or {"success": False, "message": f"NO ANSWER to {command} in {timeout}s"}
+        r["_secs"] = time.time() - t
+        return r
+
+    def mark(self):
+        with self.cv:
+            return len(self.events)
+
+    def wait_event(self, name, timeout, after):
+        with self.cv:
+            self.cv.wait_for(lambda: any(e["event"] == name for e in self.events[after:]) or self.proc.poll() is not None, timeout)
+            for e in self.events[after:]:
+                if e["event"] == name:
+                    return e
+        return None
+
+    def evs(self, after, name):
+        with self.cv:
+            return [e for e in self.events[after:] if e["event"] == name]
+
+    def lp_lines(self, after, prefix="LP"):
+        return [e["body"]["output"] for e in self.evs(after, "output") if e["body"].get("output", "").startswith(prefix)]
+
+
+# ---------------------------------------------------------------- checks
+class Fail(Exception):
+    pass
+
+
+class Scenario:
+    def __init__(self, name, pid):
+        self.name, self.pid = name, pid
+        self.problems = []
+        self.d = None
+        self.tid = None
+        self.stuck = False
+
+    def check(self, cond, what):
+        log(f"    {'ok  ' if cond else 'FAIL'} {what}")
+        if not cond:
+            self.problems.append(what)
+        return cond
+
+    def req(self, command, args=None, timeout=20, must=True):
+        r = self.d.request(command, args, timeout)
+        if must and not r.get("success"):
+            self.check(False, f"{command} failed: {r.get('message')} ({r['_secs']:.1f}s)")
+        elif r["_secs"] > 3:
+            log(f"    slow: {command} took {r['_secs']:.1f}s")
+        return r
+
+    def attach(self):
+        self.d = Dap(self.name)
+        self.req("initialize", {"adapterID": "dbgeng", "linesStartAt1": True, "columnsStartAt1": True, "pathFormat": "path"}, 10)
+        n = self.d.mark()
+        # what lua/config/unreal.lua sends (stopAtEntry true; breakpoints after the attach stop)
+        a = self.req("attach", {"processId": self.pid, "stopAtEntry": True, "dbgengPath": "C:/Windows/System32/dbgeng.dll"}, 90)
+        self.req("configurationDone", timeout=10)
+        s = self.d.wait_event("stopped", 60, n)
+        self.check(bool(s), f"attach stop ({a['_secs']:.1f}s)")
+        self.tid = s["body"].get("threadId") if s else None
+
+    def set_bps(self, path, bps, label=""):
+        r = self.req("setBreakpoints", {"source": {"path": path}, "breakpoints": bps}, 30)
+        got = (r.get("body") or {}).get("breakpoints", [])
+        ver = [b.get("verified") for b in got]
+        self.check(r.get("success") and all(ver), f"setBreakpoints {label} {[b.get('line') for b in bps]} verified={ver} lines={[b.get('line') for b in got]} ({r['_secs']:.2f}s)")
+        return got
+
+    def cont(self):
+        n = self.d.mark()
+        r = self.req("continue", {"threadId": self.tid}, 10)
+        return n
+
+    def repl(self, cmd, timeout=20):
+        r = self.req("evaluate", {"expression": cmd, "context": "repl"}, timeout, must=False)
+        return (r.get("body") or {}).get("result", r.get("message", "")) or ""
+
+    def bp_address(self, line_hint):
+        out = self.repl("bl")
+        # e.g. " 1 e Disable Clear  00007ffa`1234abcd     0001 (0001)  0:**** UnrealEditor_Slate!..."
+        addrs = re.findall(r"\b([0-9a-f]{8}`[0-9a-f]{8})\b", out)
+        return [a.replace("`", "").lstrip("0") for a in addrs], out
+
+    def rip(self):
+        out = self.repl("r rip")
+        m = re.search(r"rip=([0-9a-f]+)", out)
+        return m.group(1).lstrip("0") if m else None
+
+    def wait_stop(self, n, what, timeout=15):
+        s = self.d.wait_event("stopped", timeout, n)
+        if not self.check(bool(s), f"{what}: stopped event"):
+            return None
+        self.tid = s["body"].get("threadId") or self.tid
+        st = self.req("stackTrace", {"threadId": self.tid, "startFrame": 0, "levels": 20}, 20)
+        frames = (st.get("body") or {}).get("stackFrames", [])
+        top = frames[0] if frames else {}
+        log(f"      {what}: '{s['body'].get('description')}' reason={s['body'].get('reason')} at {top.get('name', '?')[:70]} line {top.get('line')}")
+        return s, top, frames
+
+    def inspect_like_dap_view(self, top):
+        """What nvim-dap + dap-view send at a stop: threads, scopes, variables, a hover."""
+        self.req("threads", timeout=10)
+        sc = self.req("scopes", {"frameId": top.get("id", 0)}, 20)
+        for scope in (sc.get("body") or {}).get("scopes", [])[:2]:
+            v = self.req("variables", {"variablesReference": scope["variablesReference"]}, 20)
+            vs = (v.get("body") or {}).get("variables", [])
+            if vs and vs[0].get("variablesReference"):
+                self.req("variables", {"variablesReference": vs[0]["variablesReference"]}, 20)
+        self.req("evaluate", {"expression": "this", "frameId": top.get("id", 0), "context": "hover"}, 20, must=False)
+
+    def assert_at_bp(self, expected_addrs, what):
+        r = self.rip()
+        self.check(r is not None and r in expected_addrs, f"{what}: rip {r} is a breakpoint address {expected_addrs}")
+
+    def run_free(self, secs, label, expect_lines=None, prefix="LP"):
+        n = self.d.mark()
+        time.sleep(secs)
+        lines = self.d.lp_lines(n, prefix)
+        stops = [e["body"].get("description") for e in self.d.evs(n, "stopped")]
+        gone = self.d.proc.poll()
+        log(f"      {label}: {len(lines)} '{prefix}' lines in {secs}s, stops {stops}, adapter {private_gb(self.d.handle):.2f} GB, sample {lines[-1].strip()[:80] if lines else None!r}")
+        self.check(gone is None, f"{label}: adapter still running")
+        self.check(not stops, f"{label}: no unexpected stops")
+        if expect_lines is not None:
+            self.check(len(lines) >= expect_lines, f"{label}: at least {expect_lines} lines")
+        return lines
+
+    def teardown(self):
+        if self.d is None:
+            return
+        if self.d.proc.poll() is None:
+            r = self.d.request("disconnect", {"terminateDebuggee": False}, 20)
+            self.check(r.get("success"), f"disconnect ({r['_secs']:.1f}s) {r.get('message', '')}")
+            try:
+                self.d.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                log("    adapter still running 10 s after disconnect; leaving it (killing it could take the editor)")
+                self.check(False, "adapter exited after disconnect")
+                self.stuck = True
+        else:
+            self.check(False, f"adapter had exited with {self.d.proc.poll():#x} before teardown")
+        time.sleep(4)
+
+
+# ---------------------------------------------------------------- scenarios
+def sc_log_hot(s):
+    """A logpoint on a line hit every frame, 15 s."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}])
+    s.cont()
+    s.run_free(15, "logging", expect_lines=30)
+
+
+def sc_log_then_break(s):
+    """Logging, then a breakpoint added while running: stop, inspect, step over/in/out, continue to it again."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}])
+    s.cont()
+    s.run_free(3, "logging before the breakpoint", expect_lines=5)
+    n = s.d.mark()
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}, {"line": L_BP}], "add bp while running")
+    got = s.wait_stop(n, "breakpoint added while running")
+    if not got:
+        return
+    addrs, _ = s.bp_address(L_BP)
+    s.assert_at_bp(addrs, "first stop")
+    s.inspect_like_dap_view(got[1])
+    for i in range(3):
+        n = s.d.mark()
+        s.req("next", {"threadId": s.tid}, 15)
+        g = s.wait_stop(n, f"step over {i + 1}")
+        if g:
+            s.inspect_like_dap_view(g[1])
+    n = s.d.mark()
+    s.req("stepIn", {"threadId": s.tid}, 15)
+    s.wait_stop(n, "step in")
+    n = s.d.mark()
+    s.req("stepOut", {"threadId": s.tid}, 15)
+    s.wait_stop(n, "step out")
+    n = s.cont()
+    got = s.wait_stop(n, "continue to the breakpoint again")
+    if got:
+        s.assert_at_bp(addrs, "second stop")
+        lines = s.d.lp_lines(n)
+        log(f"      logpoint lines between the two stops: {len(lines)}")
+    # remove the breakpoint while stopped (F9 in Neovim), continue, logging must go on
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}], "remove bp while stopped")
+    s.cont()
+    s.run_free(5, "logging after removing the breakpoint", expect_lines=10)
+
+
+def sc_step_out_near_log(s):
+    """The crash pattern: logpoint active, breakpoint, Step Out (Shift+F11) several times, continue."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}, {"line": L_BP2}])
+    n = s.cont()
+    got = s.wait_stop(n, "breakpoint in TickTime")
+    if not got:
+        return
+    addrs, _ = s.bp_address(L_BP2)
+    s.assert_at_bp(addrs, "stop in TickTime")
+    for i in range(2):
+        n = s.d.mark()
+        s.req("stepOut", {"threadId": s.tid}, 15)
+        g = s.wait_stop(n, f"step out {i + 1}")
+        if g:
+            s.inspect_like_dap_view(g[1])
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}], "remove bp")
+    s.cont()
+    s.run_free(5, "logging after step outs", expect_lines=10)
+
+
+def sc_edit_while_running(s):
+    """Editing logpoints while they fire, like typing in Neovim: 12 edits, add/remove, convert to breakpoint and back."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP v0 {TickType}"}])
+    s.cont()
+    s.run_free(2, "v0", expect_lines=3)
+    for i in range(1, 9):
+        bps = [{"line": L_LOG, "logMessage": f"LP v{i} {{TickType}}"}]
+        if i % 2:
+            bps.append({"line": L_LOG2, "logMessage": f"LP2 v{i} {{DeltaTime}}"})
+        s.set_bps(SLATE, bps, f"edit {i}")
+        time.sleep(0.4)
+    lines = s.run_free(3, "after edits", expect_lines=5)
+    s.check(any("v8" in l for l in lines[-5:]), "latest message (v8) is the one logged")
+    # convert the logpoint line to a plain breakpoint while running: must stop there
+    n = s.d.mark()
+    s.set_bps(SLATE, [{"line": L_LOG}], "logpoint -> breakpoint")
+    got = s.wait_stop(n, "converted breakpoint")
+    if got:
+        addrs, _ = s.bp_address(L_LOG)
+        s.assert_at_bp(addrs, "converted stop")
+        s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP back {TickType}"}], "breakpoint -> logpoint while stopped")
+        s.cont()
+        s.run_free(4, "back to logging", expect_lines=5)
+
+
+def sc_pause_while_logging(s):
+    """Pause (F6) and continue five times while a logpoint fires."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}])
+    s.cont()
+    s.run_free(2, "logging", expect_lines=3)
+    for i in range(5):
+        n = s.d.mark()
+        s.req("pause", {"threadId": s.tid or 1}, 10)
+        got = s.wait_stop(n, f"pause {i + 1}")
+        if got:
+            s.inspect_like_dap_view(got[1])
+        s.cont()
+        s.run_free(1.5, f"after pause {i + 1}", expect_lines=1)
+
+
+def sc_multithread_log(s):
+    """A logpoint on a line many threads run (FWindowsPlatformProcess::SleepNoStats), with pause/continue and removal."""
+    got = s.set_bps(SLEEP, [{"line": L_SLEEP, "logMessage": "LPS tid={$TID} s={Seconds}"}])
+    s.cont()
+    lines = s.run_free(8, "multi-thread logging", prefix="LPS")
+    log(f"      distinct texts: {len(set(lines))}; first {lines[:2]}")
+    for i in range(2):
+        n = s.d.mark()
+        s.req("pause", {"threadId": s.tid or 1}, 10)
+        g = s.wait_stop(n, f"pause {i + 1}")
+        s.cont()
+        s.run_free(2, f"after pause {i + 1}", prefix="LPS")
+    s.set_bps(SLEEP, [], "remove while running")
+    s.run_free(4, "after removal", prefix="LPS")
+
+
+def sc_condition_and_log(s):
+    """Old path next to the new one: a false condition (still in the callback) plus a logpoint, 10 s."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"},
+                      {"line": L_BP, "condition": "TickType == 99"}])
+    s.cont()
+    s.run_free(10, "logpoint + false condition", expect_lines=20)
+
+
+def sc_detach_while_logging(s):
+    """Detach (Shift+F5) with a logpoint still set and firing; the next scenario reattaches."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"}])
+    s.cont()
+    s.run_free(3, "logging before detach", expect_lines=5)
+
+
+def sc_slow_eval_edits(s):
+    """Trigger of the 2026-12-14 hang: a logpoint whose expression fails slowly, edited and paused while it fires."""
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP ok {TickType}"},
+                      {"line": L_LOG2, "logMessage": "LP2 bad {DeltaTime}"}])
+    s.cont()
+    s.run_free(3, "slow logpoint firing")
+    for i in range(6):
+        bps = [{"line": L_LOG, "logMessage": f"LP e{i} {{TickType}}"}, {"line": L_LOG2, "logMessage": f"LP2 bad{i} {{DeltaTime}}"}]
+        s.set_bps(SLATE, bps, f"edit {i}")
+        time.sleep(0.3)
+    for i in range(3):
+        n = s.d.mark()
+        s.req("pause", {"threadId": s.tid or 1}, 10)
+        g = s.wait_stop(n, f"pause {i + 1}")
+        if g:
+            s.inspect_like_dap_view(g[1])
+        s.cont()
+        time.sleep(1)
+    s.set_bps(SLATE, [], "clear while running")
+    s.run_free(2, "after clearing")
+
+
+SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
+                                          sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
+                                          sc_detach_while_logging, sc_slow_eval_edits]}
+
+
+def main():
+    pid = int(sys.argv[1])
+    names = list(SCENARIOS) if sys.argv[2:] == ["all"] else sys.argv[2:]
+    log(f"run {RUN}: adapter {ADAPTER}, editor {pid}, scenarios {names}")
+    results = {}
+    for name in names:
+        log(f"== {name}: {SCENARIOS[name].__doc__.strip()}")
+        if not editor_health(pid, "before"):
+            log("   editor gone; stopping the run")
+            break
+        s = Scenario(name, pid)
+        t = time.time()
+        try:
+            s.attach()
+            if s.tid is not None:
+                SCENARIOS[name](s)
+        except Exception as e:
+            s.check(False, f"harness exception {e!r}")
+            log(traceback.format_exc())
+        finally:
+            try:
+                s.teardown()
+            except Exception as e:
+                s.check(False, f"teardown exception {e!r}")
+        ok = editor_health(pid, "after detach")
+        if not ok:
+            s.problems.append("editor died or froze")
+        if s.stuck:
+            log("   adapter stuck attached: stopping the run, later scenarios would only test the wreck")
+            ok = False
+        results[name] = s.problems
+        log(f"== {name}: {'PASS' if not s.problems else 'FAIL ' + str(s.problems)} in {time.time() - t:.0f}s")
+        if not ok:
+            break
+    log("RESULTS " + json.dumps({k: ("PASS" if not v else v) for k, v in results.items()}))
+
+
+main()

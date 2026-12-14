@@ -965,7 +965,7 @@ void dap_server::apply_breakpoint_update_while_running(debugger::debugger_sessio
     // wait loop unwind (freeing the dispatcher), then apply the update exactly
     // as in the stopped state and resume. The user never sees the transient stop.
     run_with_suppressed_session_events([&]() {
-        session.interrupt();
+        request_interrupt(session);
         join_wait_loop(); // returns once the suppressed break unwinds the wait loop
 
         apply();
@@ -1024,9 +1024,27 @@ bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger
     {
         return false; // plain or conditional breakpoint -> surface the stop
     }
+    {
+        std::lock_guard<std::mutex> lock(silent_stop_gate_);
+        in_silent_stop_ = true;
+        silent_stop_claimed_ = false;
+    }
     pending_logpoint_id_.store(id);
     skip_next_break_hit_event_.store(true); // the break that follows is the logpoint's, not a user stop
     return true;
+}
+
+void dap_server::request_interrupt(debugger::debugger_session &session)
+{
+    {
+        std::lock_guard<std::mutex> lock(silent_stop_gate_);
+        if (in_silent_stop_)
+        {
+            silent_stop_claimed_ = true; // the wait loop stops here instead of resuming
+            return;
+        }
+    }
+    session.interrupt();
 }
 
 bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session &session)
@@ -1048,11 +1066,24 @@ bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session 
                 nlohmann::json(factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
         }
 
-        // Always resume, even if a pause or a breakpoint update arrived meanwhile:
-        // their interrupt starts dbgeng's own break-in thread, whose 0x80000003
-        // arrives as a separate event and ends the wait as usual. Taking this
-        // break as theirs instead left that event to arrive later as a stray
-        // stop, or after detach, where it kills the target (measured 2026-12-14).
+        // A pause or breakpoint update that arrived before this hit interrupted a
+        // running target: dbgeng's break-in thread raises its own 0x80000003,
+        // which ends the wait as usual, so resume (taking this break as theirs
+        // left that event to arrive later as a stray stop, measured 2026-12-14).
+        // One that arrived during this stop claimed it instead of interrupting:
+        // hand the stop over and don't resume.
+        bool claimed = false;
+        {
+            std::lock_guard<std::mutex> lock(silent_stop_gate_);
+            in_silent_stop_ = false;
+            claimed = silent_stop_claimed_;
+            silent_stop_claimed_ = false;
+        }
+        if (claimed)
+        {
+            report_break_stop(); // pause: sends its pending stop; update: just marks the stop
+            return false;
+        }
         reset_suspended_state();
         is_execution_running_.store(true);
         session.continue_();

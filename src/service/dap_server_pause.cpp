@@ -26,7 +26,7 @@ void dap_server::handle_pause_request(const protocol::PauseRequest &request)
         // thread-safe SetInterrupt off-dispatcher. We don't select a thread here.
         reset_suspended_state();
         set_pending_stopped_event(protocol::StoppedEventBodyReason::Pause, "Execution paused.");
-        session.interrupt();
+        request_interrupt(session);
         start_waiting_for_session_event(session);
     }
     catch (...)
