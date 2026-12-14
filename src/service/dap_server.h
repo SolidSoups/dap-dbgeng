@@ -310,6 +310,16 @@ class dap_server : public protocol::dap_service
                                                                    const std::string &condition);
     static std::string format_logpoint_message(debugger::debugger_session &session, const std::string &message);
     void auto_continue_after_hit(debugger::debugger_session &session);
+    // Logpoints are logged after WaitForEvent returns, not inside dbgeng's
+    // Breakpoint callback: the callback only records the hit and lets the engine
+    // break. Evaluating there (and resuming with 'g' from the callback) is the
+    // path suspected of resuming a thread one byte past the breakpoint (root
+    // cause 26), and a function call can't run the target from inside it.
+    // Returns true when it resumed the target (the wait loop keeps waiting).
+    bool try_log_pending_logpoint_and_resume(debugger::debugger_session &session);
+    // Sends the stopped event for a break the engine reported (pause, step,
+    // breakpoint), or nothing if no stop reason is pending.
+    void report_break_stop();
 
     // ---- attach helpers ------------------------------------------------------
     // Polls the target (through the dispatcher) until a process with this
@@ -371,6 +381,9 @@ class dap_server : public protocol::dap_service
     std::atomic<bool> suppress_session_events_{false};
     std::atomic<bool> kernel_initial_resume_pending_{false};
     std::atomic<bool> skip_next_break_hit_event_{false};
+    // Engine id of a logpoint hit whose message is still to be logged (-1: none).
+    // Set in the Breakpoint callback, taken by the wait loop.
+    std::atomic<int> pending_logpoint_id_{-1};
 
     bool detach_on_disconnect_ = false;
     bool terminate_debuggee_on_disconnect_ = false;

@@ -530,26 +530,7 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
             skip_next_break_hit_event_.store(false);
             return;
         }
-        is_execution_running_.store(false);
-        session_stop_or_exit_observed_.store(true);
-
-        // Read-and-clear under the lock so a pause set on the request thread is
-        // visible here on the dispatcher thread.
-        std::optional<pending_stopped_event> pending;
-        {
-            std::lock_guard<std::mutex> lock(pending_stopped_gate_);
-            pending = pending_stopped_event_;
-            pending_stopped_event_.reset();
-        }
-
-        if (suppress_session_events_.load() || !pending.has_value())
-        {
-            return;
-        }
-
-        flush_pending_thread_events();
-        queue_session_event(nlohmann::json(factory::create_stopped_event(
-            pending->reason, pending->description, try_get_current_thread_id(), pending->hit_breakpoint_ids)));
+        report_break_stop();
     };
 
     session.on_process_exited = [this](int exit_code) { queue_session_termination(exit_code); };
@@ -562,6 +543,30 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
             queue_session_event(nlohmann::json(factory::create_output_event(output)));
         }
     };
+}
+
+void dap_server::report_break_stop()
+{
+    is_execution_running_.store(false);
+    session_stop_or_exit_observed_.store(true);
+
+    // Read-and-clear under the lock so a pause set on the request thread is
+    // visible here on the dispatcher thread.
+    std::optional<pending_stopped_event> pending;
+    {
+        std::lock_guard<std::mutex> lock(pending_stopped_gate_);
+        pending = pending_stopped_event_;
+        pending_stopped_event_.reset();
+    }
+
+    if (suppress_session_events_.load() || !pending.has_value())
+    {
+        return;
+    }
+
+    flush_pending_thread_events();
+    queue_session_event(nlohmann::json(factory::create_stopped_event(
+        pending->reason, pending->description, try_get_current_thread_id(), pending->hit_breakpoint_ids)));
 }
 
 // ---- Threads / current thread ----------------------------------------------
@@ -1013,15 +1018,46 @@ bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger
         }
     }
 
-    // A logpoint whose condition passed (or has none): log, then keep running.
-    const auto log = logpoint_messages_by_id_.find(id);
-    if (log == logpoint_messages_by_id_.end())
+    // A logpoint whose condition passed (or has none): let the engine break, and
+    // log and resume from the wait loop (try_log_pending_logpoint_and_resume).
+    if (logpoint_messages_by_id_.find(id) == logpoint_messages_by_id_.end())
     {
         return false; // plain or conditional breakpoint -> surface the stop
     }
-    queue_session_event(nlohmann::json(factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
-    auto_continue_after_hit(session);
+    pending_logpoint_id_.store(id);
+    skip_next_break_hit_event_.store(true); // the break that follows is the logpoint's, not a user stop
     return true;
+}
+
+bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session &session)
+{
+    const int id = pending_logpoint_id_.exchange(-1);
+    if (id < 0)
+    {
+        return false;
+    }
+    // The break is ours; don't let a stale flag swallow the next real stop if the
+    // engine sent no execution-status change for it.
+    skip_next_break_hit_event_.store(false);
+
+    return dispatcher_.invoke([&]() {
+        const auto log = logpoint_messages_by_id_.find(id);
+        if (log != logpoint_messages_by_id_.end()) // gone if the file's breakpoints were replaced meanwhile
+        {
+            queue_session_event(
+                nlohmann::json(factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
+        }
+
+        // Always resume, even if a pause or a breakpoint update arrived meanwhile:
+        // their interrupt starts dbgeng's own break-in thread, whose 0x80000003
+        // arrives as a separate event and ends the wait as usual. Taking this
+        // break as theirs instead left that event to arrive later as a stray
+        // stop, or after detach, where it kills the target (measured 2026-12-14).
+        reset_suspended_state();
+        is_execution_running_.store(true);
+        session.continue_();
+        return true;
+    });
 }
 
 void dap_server::auto_continue_after_hit(debugger::debugger_session &session)
