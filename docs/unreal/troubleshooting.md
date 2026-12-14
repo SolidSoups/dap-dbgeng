@@ -85,6 +85,20 @@ Causes seen: killing the adapter (Task Manager, or a tool that kills a process t
 which kills adapters 0.1 s into a detach. The Neovim config moves our exit handling to `ExitPre` so the detach
 finishes first; don't undo that.
 
+## Editor crashes with `0x80000003` at a breakpoint, and Neovim shows no stop
+
+Symptom: the editor's crash reporter shows `Unhandled Exception: 0x80000003` on a line with a breakpoint, and
+Neovim never stopped there. The adapter had already died while the editor ran: `%LOCALAPPDATA%\nvim-data\dap.log`
+has a `"Process exit"` line for `dap-dbgeng.exe` with an exit code other than 0 or 1 (`3221226505` is
+`0xC0000409`, a fail-fast). Detach-on-exit kept the editor alive, but the breakpoint bytes stayed in its code.
+
+Once the adapter is gone, the editor can't be cleaned up: save what you need and restart it before anything runs
+a line that had a breakpoint.
+
+Cause seen (2026-12-14, fixed): a log line that wasn't UTF-8 (`ø` in a Danish audio device name) made the adapter
+throw while writing a DAP message. If it happens again, run with `trace` set in the attach configuration, so the
+last message before the crash is on disk.
+
 ## Editor crashes after a conditional breakpoint
 
 Open as of 2026-12-13 ([changes.md → root cause 26](changes.md#root-cause-26)). Seen once: condition on a game-code

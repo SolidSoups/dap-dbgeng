@@ -254,8 +254,9 @@ void dap_trace_recorder::write_trace_file_locked()
             return;
         }
 
-        // Two-space indent for the trace output.
-        stream << document.dump(2);
+        // Two-space indent for the trace output. Bytes that aren't UTF-8 become U+FFFD, as on the wire
+        // (frame_message), instead of losing the whole trace
+        stream << document.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
     }
     catch (const std::exception &exception)
     {

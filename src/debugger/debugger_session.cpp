@@ -24,6 +24,35 @@ HMODULE load_engine_dbghelp(const std::filesystem::path &engine_directory)
     // engine binds to - it would only hide that remote debugging will not work.
     return ::LoadLibraryW(source.wstring().c_str());
 }
+
+// The narrow output callback gets text in the system's ANSI code page (Windows-1252 on a Western European
+// install), while DAP carries UTF-8. Unreal sends every log line to an attached debugger, and the "ø" in a Danish
+// audio device name arrived as the lone byte 0xF8. Text that can't be converted is passed on unchanged;
+// frame_message then replaces the bad bytes
+std::string ansi_to_utf8(const char *text)
+{
+    const std::string_view view(text);
+    if (std::all_of(view.begin(), view.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
+    {
+        return std::string(view);
+    }
+    const int view_length = static_cast<int>(view.size());
+    const int wide_length = ::MultiByteToWideChar(CP_ACP, 0, view.data(), view_length, nullptr, 0);
+    if (wide_length <= 0)
+    {
+        return std::string(view);
+    }
+    std::wstring wide(static_cast<std::size_t>(wide_length), L'\0');
+    ::MultiByteToWideChar(CP_ACP, 0, view.data(), view_length, wide.data(), wide_length);
+    const int length = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wide_length, nullptr, 0, nullptr, nullptr);
+    if (length <= 0)
+    {
+        return std::string(view);
+    }
+    std::string out(static_cast<std::size_t>(length), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wide_length, out.data(), length, nullptr, nullptr);
+    return out;
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -295,7 +324,7 @@ class debugger_session::output_callbacks : public IDebugOutputCallbacks
         (void)mask;
         if (text != nullptr && text[0] != '\0')
         {
-            owner_->handle_output_received(text);
+            owner_->handle_output_received(ansi_to_utf8(text));
         }
         return S_OK;
     }

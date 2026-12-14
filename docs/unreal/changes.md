@@ -31,6 +31,7 @@ Upstream: [svnscha/dap-dbgeng](https://github.com/svnscha/dap-dbgeng) v0.3.0 (MI
 | `9059cf1` | **Thread-name exceptions** (`0x406D1388`, raised by Unreal for every new thread) are passed to the program instead of stopping, which stopped every PIE start. **Config-suffixed modules**: `UnrealEditor_DarkSwarm_Win64_DebugGame` matches folder `DarkSwarm`. **Empty scopes** (frames without symbols) left out | `debugger_session.cpp`, `debugger_session_breakpoints.cpp`, `dap_server_scopes.cpp` |
 | `7934333` | **Finish the attach at the break-in**: `attach()` waits for the attach break (30 s limit), so breakpoints saved before attaching see every module. Before, they went out with 0 modules known as unqualified breakpoints; dbgeng then retried them against each of ~850 loading modules, reached 5.1 GB and died of a stack overflow | `debugger_session_targets.cpp` |
 | (this commit) | `build.cmd` finds Visual Studio by itself; these docs; test scripts in `tools/unreal` | |
+| (2026-12-14) | **UTF-8 output**: engine output is converted from the ANSI code page to UTF-8, and DAP messages are serialized with `error_handler_t::replace`. A Danish audio device name (`Højttalere`) in an Unreal log line arrived as the byte `0xF8`; the strict `dump()` threw on the writer thread and ended the adapter (`0xC0000409`), and the editor crashed at the next breakpoint hit | `debugger_session.cpp`, `dap_server.cpp`, `dap_trace_recorder.cpp` |
 
 ## Neovim side (in the windows-nvim config)
 
@@ -59,6 +60,9 @@ These shaped the design; each cost time to find.
   own debug object; `DEBUG_PROCESS_DETACH_ON_EXIT` does.
 - **An adapter killed while the editor is stopped at a breakpoint dooms the editor**: the breakpoint exception is
   never answered and is unhandled once threads resume (`0x80000003`).
+- **An adapter that dies while the editor runs dooms it too, later**: detach-on-exit keeps the editor alive, but
+  the breakpoint bytes stay in its code, and the next hit is an unhandled `0x80000003`. Anything that ends the
+  adapter early matters, such as a log line that isn't UTF-8.
 - **The Breakpoint event callback always returns `DEBUG_STATUS_BREAK`** (`debugger_session.cpp`), overriding the
   engine. Engine-side `bp … "gc"` typed in the Repl always stops. Not changed; DAP breakpoints don't need it.
 - **Column breakpoints are impossible**: MSVC PDBs have no column data.
