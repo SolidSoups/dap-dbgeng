@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 
-ADAPTER = os.environ.get("DAPDBGENG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "build", "windows-x64-release", "src", "dap-dbgeng.exe"))
+ADAPTER = os.environ.get("DAPDBGENG", r"C:\Users\elima\src\dap-dbgeng\build\windows-x64-release\src\dap-dbgeng.exe")
 ENGINE = r"C:\Program Files\Epic Games\UE_5.8\Engine\Source\Runtime"
 SLATE = ENGINE + r"\Slate\Private\Framework\Application\SlateApplication.cpp"
 SLEEP = ENGINE + r"\Core\Private\Windows\WindowsPlatformProcess.cpp"
@@ -440,8 +440,10 @@ def sc_multithread_log(s):
 
 def sc_condition_and_log(s):
     """Old path next to the new one: a false condition (still in the callback) plus a logpoint, 10 s."""
-    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LP tick={TickType}"},
-                      {"line": L_BP, "condition": "TickType == 99"}])
+    # 1640 is inside inlined GetDeltaTime, where TickType is optimized out: a
+    # condition there can't be evaluated and stops by design. 1631 reads it.
+    s.set_bps(SLATE, [{"line": L_LOG, "condition": "TickType == 99"},
+                      {"line": L_LOG2, "logMessage": "LP tick={TickType}"}])
     s.cont()
     s.run_free(10, "logpoint + false condition", expect_lines=20)
 
@@ -475,9 +477,93 @@ def sc_slow_eval_edits(s):
     s.run_free(2, "after clearing")
 
 
+def sc_cond_true_rip(s):
+    """Root cause 26 pattern: a true condition, 10 stops; at each: rip = bp address, inspect, Step Out, continue."""
+    s.set_bps(SLATE, [{"line": L_LOG, "condition": "TickType != 99"}])
+    addrs = None
+    for i in range(10):
+        n = s.cont()
+        g = s.wait_stop(n, f"true condition stop {i + 1}")
+        if not g:
+            return
+        if addrs is None:
+            addrs, _ = s.bp_address(L_LOG)
+        s.assert_at_bp(addrs, f"stop {i + 1}")
+        s.inspect_like_dap_view(g[1])
+        if i % 3 == 0:
+            n = s.d.mark()
+            s.req("stepOut", {"threadId": s.tid}, 15)
+            s.wait_stop(n, f"step out after stop {i + 1}")
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after clearing")
+
+
+def sc_cond_false_run(s):
+    """A false condition on an every-frame line for 15 s, then make it true while running: must stop at once."""
+    s.set_bps(SLATE, [{"line": L_LOG, "condition": "TickType == 99"}])
+    s.cont()
+    s.run_free(15, "false condition (enum vs number, needs the ?? fallback)")
+    n = s.d.mark()
+    s.set_bps(SLATE, [{"line": L_LOG, "condition": "TickType != 99"}], "make it true while running")
+    g = s.wait_stop(n, "now-true condition")
+    if g:
+        addrs, _ = s.bp_address(L_LOG)
+        s.assert_at_bp(addrs, "now-true stop")
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after clearing")
+
+
+def sc_hit_count(s):
+    """Hit count 25 on an every-frame line, then '% 10' for 6 stops."""
+    s.set_bps(SLATE, [{"line": L_BP, "hitCondition": "25"}])
+    n = s.cont()
+    g = s.wait_stop(n, "hit 25", timeout=30)
+    s.set_bps(SLATE, [{"line": L_BP, "hitCondition": "% 10"}], "% 10")
+    for i in range(6):
+        n = s.cont()
+        s.wait_stop(n, f"every 10th, stop {i + 1}", timeout=20)
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after clearing")
+
+
+def sc_step_over_skipped(s):
+    """Known gap check: step over TickTime() while a false condition sits inside it."""
+    s.set_bps(SLATE, [{"line": 1655}, {"line": L_BP2, "condition": "CurrentTime < 0"}])
+    n = s.cont()
+    g = s.wait_stop(n, "stop on the TickTime() call")
+    if not g:
+        return
+    n = s.d.mark()
+    s.req("next", {"threadId": s.tid}, 15)
+    g = s.wait_stop(n, "step over TickTime()")
+    if g:
+        log(f"      KNOWN-GAP CHECK: step over ended at line {g[1].get('line')} reason {g[0]['body'].get('reason')} (correct: 1658, reason step)")
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after clearing")
+
+
+def sc_mt_condition(s):
+    """Many threads through a conditional breakpoint (SleepNoStats, false), pause/continue, clear, 10 s."""
+    s.set_bps(SLEEP, [{"line": L_SLEEP, "condition": "Seconds < 0"}])
+    s.cont()
+    s.run_free(8, "false condition, many threads", prefix="none")
+    for i in range(2):
+        n = s.d.mark()
+        s.req("pause", {"threadId": s.tid or 1}, 10)
+        s.wait_stop(n, f"pause {i + 1}")
+        s.cont()
+        s.run_free(2, f"after pause {i + 1}", prefix="none")
+    s.set_bps(SLEEP, [], "clear while running")
+    s.run_free(3, "after clearing", prefix="none")
+
+
 SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
                                           sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
-                                          sc_detach_while_logging, sc_slow_eval_edits]}
+                                          sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_mt_condition]}
 
 
 def main():

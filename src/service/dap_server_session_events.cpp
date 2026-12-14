@@ -103,9 +103,9 @@ void dap_server::wait_for_session_event_loop(debugger::debugger_session *session
                 session->wait_for_event();
                 return 0;
             });
-            // A logpoint hit broke in silently: log it and resume from here, out
-            // of the engine's callback, then wait for the next event.
-            if (try_log_pending_logpoint_and_resume(*session))
+            // A conditional/hit-count/logpoint hit broke in silently: decide it
+            // here, out of the engine's callback; if it resumed, keep waiting.
+            if (try_handle_pending_hit_and_resume(*session))
             {
                 continue;
             }

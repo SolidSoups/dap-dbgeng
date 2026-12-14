@@ -106,7 +106,7 @@ dap_server::~dap_server()
     {
         try
         {
-            debugger_session_->interrupt();
+            request_interrupt(*debugger_session_); // claims a hit being decided, see disconnect
         }
         catch (...)
         {
@@ -360,12 +360,14 @@ void dap_server::disconnect_debugger_session(const disconnect_request_options &o
 
     // If the target is running, the dispatcher thread is blocked inside
     // wait_for_event, so a dispatcher-bound detach/dispose would queue behind it
-    // forever. Break in off-dispatcher first (thread-safe SetInterrupt).
+    // forever. Break in off-dispatcher first (thread-safe SetInterrupt), or claim
+    // a hit being decided in the wait loop: SetInterrupt is lost while nothing
+    // runs (a disconnect during a slow logpoint hung the adapter, 2026-12-15).
     if (is_execution_running_.load())
     {
         try
         {
-            session.interrupt();
+            request_interrupt(session);
         }
         catch (...)
         {
@@ -993,44 +995,24 @@ std::vector<debugger::source_breakpoint_result> dap_server::set_breakpoints_whil
 bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger_session &session,
                                                               std::uint32_t breakpoint_id)
 {
+    (void)session;
     const int id = static_cast<int>(breakpoint_id);
-
-    const auto condition = conditional_breakpoint_conditions_by_id_.find(id);
-    if (condition != conditional_breakpoint_conditions_by_id_.end())
+    if (conditional_breakpoint_conditions_by_id_.count(id) == 0 && hit_conditions_by_id_.count(id) == 0 &&
+        logpoint_messages_by_id_.count(id) == 0)
     {
-        const std::optional<bool> result = try_evaluate_conditional_breakpoint(session, condition->second);
-        if (!result.value_or(true)) // false -> skip this hit
-        {
-            auto_continue_after_hit(session);
-            return true;
-        }
+        return false; // plain breakpoint -> surface the stop
     }
-
-    // Hit count: counts only hits whose condition passed (Visual Studio rules).
-    const auto hit_condition = hit_conditions_by_id_.find(id);
-    if (hit_condition != hit_conditions_by_id_.end())
-    {
-        const std::uint64_t hit_count = ++hit_counts_by_id_[id];
-        if (!hit_condition->second.matches(hit_count))
-        {
-            auto_continue_after_hit(session);
-            return true;
-        }
-    }
-
-    // A logpoint whose condition passed (or has none): let the engine break, and
-    // log and resume from the wait loop (try_log_pending_logpoint_and_resume).
-    if (logpoint_messages_by_id_.find(id) == logpoint_messages_by_id_.end())
-    {
-        return false; // plain or conditional breakpoint -> surface the stop
-    }
+    // Decide nothing here: let the engine break, and evaluate the condition, the
+    // hit count and the log message from the wait loop once WaitForEvent has
+    // returned (try_handle_pending_hit_and_resume). The old code evaluated here and
+    // sent 'g' from inside the callback: the root cause 26 suspect.
     {
         std::lock_guard<std::mutex> lock(silent_stop_gate_);
         in_silent_stop_ = true;
         silent_stop_claimed_ = false;
     }
-    pending_logpoint_id_.store(id);
-    skip_next_break_hit_event_.store(true); // the break that follows is the logpoint's, not a user stop
+    pending_hit_id_.store(id);
+    skip_next_break_hit_event_.store(true); // the break that follows is decided by the wait loop
     return true;
 }
 
@@ -1047,9 +1029,9 @@ void dap_server::request_interrupt(debugger::debugger_session &session)
     session.interrupt();
 }
 
-bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session &session)
+bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &session)
 {
-    const int id = pending_logpoint_id_.exchange(-1);
+    const int id = pending_hit_id_.exchange(-1);
     if (id < 0)
     {
         return false;
@@ -1059,11 +1041,32 @@ bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session 
     skip_next_break_hit_event_.store(false);
 
     return dispatcher_.invoke([&]() {
-        const auto log = logpoint_messages_by_id_.find(id);
-        if (log != logpoint_messages_by_id_.end()) // gone if the file's breakpoints were replaced meanwhile
+        // Visual Studio's order: condition, then hit count (counting only hits
+        // whose condition passed), then log or stop. A condition that can't be
+        // evaluated stops, so a typo never silently skips.
+        bool stop = true;
+        const auto condition = conditional_breakpoint_conditions_by_id_.find(id);
+        if (condition != conditional_breakpoint_conditions_by_id_.end())
         {
-            queue_session_event(
-                nlohmann::json(factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
+            stop = try_evaluate_conditional_breakpoint(session, condition->second).value_or(true);
+        }
+        if (stop)
+        {
+            const auto hit_condition = hit_conditions_by_id_.find(id);
+            if (hit_condition != hit_conditions_by_id_.end())
+            {
+                stop = hit_condition->second.matches(++hit_counts_by_id_[id]);
+            }
+        }
+        if (stop)
+        {
+            const auto log = logpoint_messages_by_id_.find(id);
+            if (log != logpoint_messages_by_id_.end())
+            {
+                queue_session_event(nlohmann::json(
+                    factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
+                stop = false;
+            }
         }
 
         // A pause or breakpoint update that arrived before this hit interrupted a
@@ -1072,12 +1075,28 @@ bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session 
         // left that event to arrive later as a stray stop, measured 2026-12-14).
         // One that arrived during this stop claimed it instead of interrupting:
         // hand the stop over and don't resume.
-        bool claimed = false;
+        // The gate stays held through continue_(): a request_interrupt that misses
+        // the claim then waits, and interrupts a target already set to run (an
+        // interrupt sent while it's stopped would be lost).
+        std::unique_lock<std::mutex> gate(silent_stop_gate_);
+        in_silent_stop_ = false;
+        const bool claimed = silent_stop_claimed_;
+        silent_stop_claimed_ = false;
+        if (stop || claimed)
         {
-            std::lock_guard<std::mutex> lock(silent_stop_gate_);
-            in_silent_stop_ = false;
-            claimed = silent_stop_claimed_;
-            silent_stop_claimed_ = false;
+            gate.unlock();
+        }
+        if (stop)
+        {
+            // A true condition or reached hit count: an ordinary breakpoint stop (it
+            // replaces a pending step or pause reason, as a plain hit would).
+            if (!suppress_session_events_.load())
+            {
+                set_pending_stopped_event(protocol::StoppedEventBodyReason::Breakpoint,
+                                          fmt::format("Paused on breakpoint {}.", id), std::vector<int>{id});
+            }
+            report_break_stop();
+            return false;
         }
         if (claimed)
         {
@@ -1087,18 +1106,8 @@ bool dap_server::try_log_pending_logpoint_and_resume(debugger::debugger_session 
         reset_suspended_state();
         is_execution_running_.store(true);
         session.continue_();
-        return true;
+        return true; // releases the gate
     });
-}
-
-void dap_server::auto_continue_after_hit(debugger::debugger_session &session)
-{
-    reset_suspended_state();
-    clear_pending_stopped_event();
-    session_stop_or_exit_observed_.store(false);
-    is_execution_running_.store(true);
-    skip_next_break_hit_event_.store(true);
-    session.continue_();
 }
 
 // Replaces each {expression} in a DAP logMessage with its value in the hit
@@ -1171,15 +1180,26 @@ bool dap_server::try_auto_continue_kernel_initial_break(debugger::debugger_sessi
 std::optional<bool> dap_server::try_evaluate_conditional_breakpoint(debugger::debugger_session &session,
                                                                     const std::string &condition)
 {
-    try
-    {
-        const std::string output =
-            session.execute_command_with_output(fmt::format("dx ({})", condition), /*suppress_output_events=*/true);
+    // dx first (natvis applies); if it gives no true/false, the C++ evaluator
+    // (??), which compares an enum with a number where dx refuses
+    // (`TickType == 99` stopped every hit in the editor, 2026-12-14).
+    const auto last_bool = [&](const char *format) -> std::string {
+        const std::string output = session.execute_command_with_output(fmt::format(fmt::runtime(format), condition),
+                                                                       /*suppress_output_events=*/true);
         static const std::regex pattern(R"(\b(?:true|false)\b)", std::regex::icase);
         std::string last;
         for (auto it = std::sregex_iterator(output.begin(), output.end(), pattern); it != std::sregex_iterator(); ++it)
         {
             last = it->str();
+        }
+        return last;
+    };
+    try
+    {
+        std::string last = last_bool("dx ({})");
+        if (last.empty())
+        {
+            last = last_bool("?? ({})");
         }
         if (last.empty())
         {
