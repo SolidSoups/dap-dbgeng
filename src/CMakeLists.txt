@@ -55,6 +55,7 @@ add_library(dap-dbgeng-objects OBJECT
   service/dap_server_write_memory.cpp
   transport/dap_trace_recorder.cpp
   transport/io_stream_server.cpp
+  util/crash_log.cpp
   util/dap_argument_reader.cpp
   util/dap_message_inspector.cpp
   util/debugger_session_dap_factory.cpp
@@ -104,6 +105,8 @@ target_precompile_headers(dap-dbgeng
 )
 
 target_compile_options(dap-dbgeng PRIVATE /W4 /WX)
+# Turns the addresses of a [crash] line into function names.
+target_link_options(dap-dbgeng PRIVATE /MAP)
 
 target_link_libraries(dap-dbgeng
   PRIVATE

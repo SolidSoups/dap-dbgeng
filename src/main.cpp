@@ -6,6 +6,7 @@
 #include "service/dap_server.h"
 #include "transport/dap_trace_recorder.h"
 #include "transport/io_stream_server.h"
+#include "util/crash_log.h"
 
 namespace
 {
@@ -78,6 +79,7 @@ int run_dap_server()
     spdlog::set_level(spdlog::level::debug);
     spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
 
+    dap_dbgeng::util::install_crash_log();
     spdlog::info("dap-dbgeng starting");
 
     // Hard memory cap: the engine's symbol work on a huge target (an Unreal
