@@ -320,6 +320,22 @@ class dap_server : public protocol::dap_service
     // Calls that crashed, by breakpoint id and expression: not repeated until the
     // breakpoint is edited, because a lock the function held stays held.
     std::set<std::pair<int, std::string>> crashed_calls_;
+    // A logpoint expression with a C++ call in it, or nothing if it has none after all.
+    std::optional<std::string> evaluate_logpoint_call(debugger::debugger_session &session, int breakpoint_id,
+                                                      const std::string &expression);
+    // A logpoint expression without a call.
+    std::string evaluate_logpoint_value(debugger::debugger_session &session, int breakpoint_id,
+                                        const std::string &expression);
+    // Expressions that can only fail again, with the text they print: an unknown name
+    // costs the evaluator up to 23 s in the editor. Dropped when the breakpoints are
+    // edited and when a module is loaded.
+    std::map<std::pair<int, std::string>, std::string> failed_expressions_;
+    std::set<std::pair<int, std::string>> evaluated_expressions_;
+    // Says how many hits passed during calls, at most once a second.
+    void report_skipped_hits(int skipped);
+    void send_console_line(const std::string &text);
+    int skipped_hits_unreported_ = 0;
+    std::chrono::steady_clock::time_point skipped_hits_reported_at_{};
     // Conditions, hit counts and logpoints are decided after WaitForEvent
     // returns, not inside dbgeng's Breakpoint callback: the callback only records
     // the hit and lets the engine break. Evaluating there and resuming with 'g'

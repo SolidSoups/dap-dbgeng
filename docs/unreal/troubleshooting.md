@@ -10,7 +10,7 @@ Or point `VCPKG_ROOT` at your own vcpkg clone before running `build.cmd`.
 
 **vcpkg fails to download.** The first build fetches fmt, spdlog, nlohmann-json and gtest from GitHub. Behind a
 proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`) in the shell first. If GitHub is blocked entirely, build on another
-machine and copy `build\windows-x64-release\src\dap-dbgeng.exe`; it has no DLL dependencies besides Windows' own.
+machine and copy `build\windows-x64-release\src\dap-dbgeng.exe` and `msdia140.dll` next to it (only function calls in logpoints need the DLL).
 
 **`C1083: Cannot open compiler generated file: ''`.** Windows' 260-character path limit, hit by vcpkg's build
 folders when the repo sits deep. Clone to a short path (`%USERPROFILE%\src\dap-dbgeng`), or pass

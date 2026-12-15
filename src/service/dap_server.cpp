@@ -1,6 +1,7 @@
 #include "service/dap_server.h"
 
 #include "util/string_utils.h"
+#include "util/call_expression.h"
 #include "util/hit_condition.h"
 
 #include "util/dap_argument_reader.h"
@@ -332,6 +333,9 @@ void dap_server::dispose_debugger_session()
     conditional_breakpoint_ids_by_path_.clear();
     logpoint_messages_by_id_.clear();
     crashed_calls_.clear();
+    failed_expressions_.clear();
+    evaluated_expressions_.clear();
+    skipped_hits_unreported_ = 0;
     hit_conditions_by_id_.clear();
     hit_counts_by_id_.clear();
     reset_suspended_state();
@@ -973,6 +977,8 @@ void dap_server::clear_conditional_breakpoint_state(const std::string &source_pa
         conditional_breakpoint_conditions_by_id_.erase(breakpoint_id);
         logpoint_messages_by_id_.erase(breakpoint_id);
         std::erase_if(crashed_calls_, [&](const auto &call) { return call.first == breakpoint_id; });
+        std::erase_if(failed_expressions_, [&](const auto &failed) { return failed.first.first == breakpoint_id; });
+        std::erase_if(evaluated_expressions_, [&](const auto &seen) { return seen.first == breakpoint_id; });
         hit_conditions_by_id_.erase(breakpoint_id);
         hit_counts_by_id_.erase(breakpoint_id);
     }
@@ -1144,6 +1150,11 @@ std::string dap_server::format_logpoint_message(debugger::debugger_session &sess
                                                 const std::string &message)
 {
     static const bool test_calls = ::GetEnvironmentVariableA("DAPDBGENG_TEST_CALLS", nullptr, 0) != 0;
+    if (session.take_modules_changed())
+    {
+        failed_expressions_.clear();
+        evaluated_expressions_.clear();
+    }
     // Calls run last: one that is left running ends with the engine on another thread.
     std::vector<std::pair<std::string, std::string>> calls; // text before it, expression
     std::string out;
@@ -1170,36 +1181,28 @@ std::string dap_server::format_logpoint_message(debugger::debugger_session &sess
             break;
         }
         const std::string expression = message.substr(i + 1, close - i - 1);
-        if (test_calls && expression.rfind("$call ", 0) == 0)
+        if ((test_calls && expression.rfind("$call ", 0) == 0) ||
+            util::parse_call_expression(expression).shape != util::call_expression::kind::plain)
         {
             calls.emplace_back(std::move(out), expression);
             out.clear();
             i = close + 1;
             continue;
         }
-        try
-        {
-            // Data model first, so natvis applies ({Name} of an FString prints its text).
-            out += session.model_available() ? session.evaluate_model(0, expression).value
-                                             : session.get_local_value(0, expression).value;
-        }
-        catch (const std::exception &)
-        {
-            try
-            {
-                out += session.get_local_value(0, expression).value;
-            }
-            catch (const std::exception &)
-            {
-                out += fmt::format("<error: {}>", expression);
-            }
-        }
+        out += evaluate_logpoint_value(session, breakpoint_id, expression);
         i = close + 1;
     }
     std::string line;
     for (const auto &[before, expression] : calls)
     {
-        line += before + run_test_call(session, breakpoint_id, expression);
+        line += before;
+        if (test_calls && expression.rfind("$call ", 0) == 0)
+        {
+            line += run_test_call(session, breakpoint_id, expression);
+            continue;
+        }
+        const std::optional<std::string> text = evaluate_logpoint_call(session, breakpoint_id, expression);
+        line += text ? *text : evaluate_logpoint_value(session, breakpoint_id, expression);
     }
     return line + out;
 }

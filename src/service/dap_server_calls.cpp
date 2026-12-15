@@ -1,5 +1,8 @@
 #include "service/dap_server.h"
 
+#include "util/call_expression.h"
+#include "util/debugger_session_dap_factory.h"
+
 #include <spdlog/spdlog.h>
 
 // Function calls in logpoints: what one prints, and when it isn't made. The engine
@@ -45,6 +48,7 @@ std::string dap_server::call_for_logpoint(debugger::debugger_session &session, i
     }
 
     const debugger::call_result result = session.call_function(expression, address, arguments);
+    report_skipped_hits(result.skipped_hits);
     switch (result.status)
     {
     case debugger::call_status::returned:
@@ -82,6 +86,100 @@ std::string dap_server::call_for_logpoint(debugger::debugger_session &session, i
         break;
     }
     return one_line(fmt::format("<call failed: {}>", result.error));
+}
+
+std::optional<std::string> dap_server::evaluate_logpoint_call(debugger::debugger_session &session, int breakpoint_id,
+                                                              const std::string &expression)
+{
+    const std::pair<int, std::string> key(breakpoint_id, expression);
+    if (crashed_calls_.count(key) != 0)
+    {
+        return "<call disabled: crashed earlier>";
+    }
+    if (const auto failed = failed_expressions_.find(key); failed != failed_expressions_.end())
+    {
+        return failed->second;
+    }
+    if (session.is_call_running(expression))
+    {
+        return "<call skipped: earlier call still running>";
+    }
+    debugger::call_text result = session.evaluate_call(util::parse_call_expression(expression), expression);
+    report_skipped_hits(result.skipped_hits);
+    if (result.is_plain)
+    {
+        return std::nullopt;
+    }
+    if (result.crashed)
+    {
+        crashed_calls_.insert(key);
+    }
+    if (result.permanent)
+    {
+        failed_expressions_[key] = result.text;
+    }
+    return result.text;
+}
+
+std::string dap_server::evaluate_logpoint_value(debugger::debugger_session &session, int breakpoint_id,
+                                                const std::string &expression)
+{
+    const std::pair<int, std::string> key(breakpoint_id, expression);
+    if (const auto failed = failed_expressions_.find(key); failed != failed_expressions_.end())
+    {
+        return failed->second;
+    }
+    std::optional<std::string> unknown;
+    if (evaluated_expressions_.insert(key).second)
+    {
+        unknown = session.name_out_of_sight(expression);
+        if (unknown)
+        {
+            send_console_line(
+                fmt::format("Logpoint: looking for {} in every module, this can take a while.", *unknown));
+        }
+    }
+    try
+    {
+        // Data model first, so natvis applies ({Name} of an FString prints its text).
+        return session.model_available() ? session.evaluate_model(0, expression).value
+                                         : session.get_local_value(0, expression).value;
+    }
+    catch (const std::exception &)
+    {
+    }
+    try
+    {
+        return session.get_local_value(0, expression).value;
+    }
+    catch (const std::exception &)
+    {
+        const std::string text = fmt::format("<error: {}>", expression);
+        if (unknown)
+        {
+            failed_expressions_[key] = text;
+        }
+        return text;
+    }
+}
+
+void dap_server::report_skipped_hits(int skipped)
+{
+    skipped_hits_unreported_ += skipped;
+    const auto now = std::chrono::steady_clock::now();
+    if (skipped_hits_unreported_ == 0 || now - skipped_hits_reported_at_ < std::chrono::seconds(1))
+    {
+        return;
+    }
+    send_console_line(fmt::format("Logpoint: {} breakpoint hit{} passed while a function call ran.",
+                                  skipped_hits_unreported_, skipped_hits_unreported_ == 1 ? "" : "s"));
+    skipped_hits_unreported_ = 0;
+    skipped_hits_reported_at_ = now;
+}
+
+void dap_server::send_console_line(const std::string &text)
+{
+    queue_session_event(nlohmann::json(util::debugger_session_dap_factory::create_output_event(text + "\n")));
 }
 
 std::string dap_server::run_test_call(debugger::debugger_session &session, int breakpoint_id,

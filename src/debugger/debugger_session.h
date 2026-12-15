@@ -3,8 +3,17 @@
 #include "debugger/debugger_types.h"
 #include <set>
 
+struct IModelObject;
+
+namespace dap_dbgeng::util
+{
+struct call_expression;
+}
+
 namespace dap_dbgeng::debugger
 {
+class pdb_symbols;
+
 // The adapter's hard memory limit (DAPDBGENG_MEMORY_CAP_MB, default 5120),
 // enforced with a job object in main.cpp.
 std::uint64_t memory_hard_limit_bytes();
@@ -100,6 +109,12 @@ class debugger_session
     std::function<bool()> is_call_abandon_wanted;
     // Asked during a call: the breakpoint has no condition, hit count or log message.
     std::function<bool(std::uint32_t)> is_plain_breakpoint;
+    // Evaluates a logpoint expression that calls functions (debugger_session_call_expression.cpp).
+    call_text evaluate_call(const util::call_expression &expression, const std::string &key);
+    // The first name the evaluator would search every module's symbols for, if any.
+    std::optional<std::string> name_out_of_sight(const std::string &expression);
+    // A module was loaded or unloaded since the last time this was asked.
+    bool take_modules_changed();
     // The address of a symbol ("module!name"), 0 if unknown.
     std::uint64_t try_get_symbol_offset(const std::string &name);
 
@@ -213,6 +228,17 @@ class debugger_session
     // COM output-callback shim, routes text into the capture buffer / forwards.
     class output_callbacks;
 
+    void evaluate_object(std::uint32_t frame_number, const std::string &expression, IModelObject **out);
+    typed_value evaluate_typed(const std::string &expression);
+    std::string object_text(std::uint64_t module, const std::string &type, std::uint64_t address);
+    bool has_model_method(const std::string &object, const std::string &name);
+    pdb_symbols &call_symbols();
+    class call_interpreter;
+    std::shared_ptr<pdb_symbols> call_symbols_;
+    std::atomic<bool> modules_changed_{false};
+    // The thread and instruction are still those of the last breakpoint hit.
+    bool is_at_hit() const;
+
     enum class call_stop;
     struct call_slot;
     struct call_state;
@@ -228,6 +254,7 @@ class debugger_session
     bool is_silent_call_stop() const;
     bool is_call_break_in_wanted() const;
     void note_process_exit_for_calls();
+    void note_modules_changed();
     bool is_call_stub_address(std::uint64_t address) const;
     // The last reported breakpoint hit: the only place a call may start.
     std::uint32_t hit_thread_ = 0;

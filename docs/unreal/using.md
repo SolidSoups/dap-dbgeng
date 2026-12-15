@@ -67,7 +67,37 @@ hit from the 20th on. `% 10` stops on every 10th. With a condition too, only hit
 The count restarts when you set the breakpoint again or attach again.
 
 **Logpoints** print to the Repl panel and keep running: `Tick {TickType}` prints `Tick PlatformAndInput (0x2)`. Use
-`{{` and `}}` for literal braces. Combine one with a hit count (`% 10`) to sample a hot line.
+`{{` and `}}` for literal braces. Combine one with a hit count (`% 10`) to sample a hot line. Write `{this->Member}`, not
+`{Member}`: the short form costs about 1 s per hit in the editor.
+
+### Calling functions in logpoints
+
+Logpoints can call functions. Conditions, watches and hover can't: they only read memory.
+
+| Write | Example |
+|---|---|
+| a method on an object or pointer | `{Request.Target.GetKind()}`, `{Enemy->GetHealth()}` |
+| a chain | `{First->Next()->Count()}` |
+| a free or static function | `{Twice(4)}`, `{UMyLibrary::Static(Count)}` |
+| `!` in front, or one comparison with a plain value | `{!Box.IsEmpty()}`, `{Target.GetKind() != EKind::None}` |
+
+**A call runs the real code in the editor, at every hit, with everything it does**: a function that spawns, logs, locks
+or changes a value does so each time the line is reached. Call only functions that just look something up.
+
+What is refused, with `<error: reason>` in the log line:
+
+- **Inlined functions:** `IsValid is inlined here, no copy to call`. Unreal inlines small functions in DebugGame too, so this is common:
+  `TArray::Num()` and `IsValid(Object)` can't be called. Read the fields instead (`{Items}` shows `Num=`).
+- More than one function that fits, a wrong argument count, unknown names.
+- Functions that return a struct or string by value (`GetName()`, `GetActorLocation()`).
+- A null or unreadable object, or a variable the compiler has dropped at that line.
+- Modules whose PDB isn't from the same build as the loaded DLL.
+
+Cost in an editor: about 2 ms per call at each hit, on top of 2-3 ms for the hit itself (a field: 0.3 ms).
+
+Limits: all calls of one log line together get 5 seconds. A call that takes longer is left running and the line says so. A call that
+crashes is caught, and that logpoint doesn't call it again until you edit it. Other threads run on when a call takes over 0.1 s; breakpoint hits
+they pass in that time are counted in a console line.
 
 **Conditions and `{expr}`** read memory only. They can't call functions: `{Target.IsValid()}` prints
 `<error: ...>`. Read the fields the function would check instead (`{Target.Actor.DebugPtr}`).

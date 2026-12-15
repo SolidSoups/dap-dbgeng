@@ -36,7 +36,9 @@ Built: C:\Users\<you>\src\dap-dbgeng\build\windows-x64-release\src\dap-dbgeng.ex
 ```
 
 The exe links everything statically. It needs only `KERNEL32.dll`, `OLEAUT32.dll` and `dbgeng.dll` from Windows, so
-you can also copy that one file to another machine instead of building there.
+you can also copy it to another machine instead of building there. Copy `msdia140.dll` from the same folder with it and keep
+the two side by side: function calls in logpoints need it. Without it everything else works, and a call prints an error.
+The build takes that DLL from Visual Studio's "DIA SDK" folder, which comes with the C++ workload; nothing is registered.
 
 Build errors: [troubleshooting.md → Build](troubleshooting.md#build).
 

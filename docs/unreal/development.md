@@ -17,6 +17,8 @@ most of its time inside `WaitForEvent` while the target runs.
 | Continue / step / pause, `WaitForEvent` | `src/debugger/debugger_session_execution.cpp` |
 | Memory watchdog | `src/debugger/debugger_session_memory_guard.cpp`, job object in `src/main.cpp` |
 | Hit-count parsing | `src/util/hit_condition.h` |
+| Function calls in logpoints: parser, symbols (DIA), interpreter, engine | `src/util/call_expression.cpp`, `src/debugger/pdb_symbols.cpp`, `debugger_session_call_expression.cpp`, `debugger_session_calls.cpp` |
+| The adapter's own crash log | `src/util/crash_log.cpp` |
 | Capabilities sent to the client | `src/service/dap_server_initialize.cpp` |
 
 ## Build and unit tests
@@ -63,6 +65,10 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `dump.py <dmp> [command …]` | opens a crash minidump and runs debugger commands on it |
 | `edtest.py <pid> <scenario ...>` | scenarios the way Neovim drives the adapter; the `calls*` ones need `DAPDBGENG_TEST_CALLS=1` |
 | `call-engine-probe/calltest.py [scenario ...]` | function calls from logpoints on its own `ce.exe` (`build.cmd` first); needs no editor |
+| `call-engine-probe/names.py [scenario ...]` | calls by name and their results on `names.exe` (`build.cmd` first); `baseline OLD_ADAPTER` compares expressions without a call with an older build |
+| `human/human.py [edits] [bursts]` | breakpoint edits at a person's pace on `human.exe` (`build.cmd` first): run it on every change to the wait loop or breakpoints. `CALLS=1` puts a call in each logpoint |
+| `gamecode.py` | calls on the DarkSwarm project's own code; starts and closes its own editor |
+| `crash_names.py`, `dump_where.py <dmp>` | function names for the `[crash]` lines of an adapter that crashed; the crash address of its dump |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |
 
 All engine-line tests use `Engine/Source/Runtime/Slate/Private/Framework/Application/SlateApplication.cpp:1631`

@@ -31,7 +31,7 @@ class Run:
         self.name, self.fails = name, []
         open(ERR, "w").close()
         self.out = os.path.join(HERE, f"out_{name}.txt")
-        self.t = subprocess.Popen([os.path.join(HERE, "ce.exe"), "2"], stdout=open(self.out, "w"))
+        self.t = subprocess.Popen([os.path.join(HERE, "ce.exe"), "2", "12" if name == "nine" else "3"], stdout=open(self.out, "w"))
         time.sleep(0.7)
         self.d, _, self.tid = s.start(self.t.pid)
 
@@ -186,6 +186,31 @@ def sc_limit(r):
     r.late_return(n)
     r.bps(ASM, [])
     r.running("after the late return")
+
+
+def sc_nine(r):
+    """Eight calls that don't come back: the ninth is refused, logging goes on."""
+    r.cont()
+    for i in range(9):
+        n = len(r.d.events)
+        r.log(ASM, HOT, "{$call ce!Long int i:%d}|" % (70000 + i))
+        want = "still running>" if i < 8 else "too many earlier calls are still running>"
+        took = r.wait_line(n, "<call failed: " + want, 8)
+        r.check(took is not None, f"call {i + 1}: {want} after {took}")
+    n = len(r.d.events)
+    r.log(ASM, HOT, "plain")
+    time.sleep(0.5)
+    r.check(len(r.lines(n)) > 5, "a logpoint without a call still logs")
+
+
+def sc_notice(r):
+    """Hits that pass during a call are reported, at most once a second."""
+    n = r.cont()
+    r.log(ASM, HOT, "{$call ce!HitsBp int}|")
+    time.sleep(4.5)
+    notes = [o for o in r.d.outputs(n) if "passed while a function call ran" in o]
+    print("      ", notes[:2])
+    r.check(2 <= len(notes) <= 6, f"{len(notes)} notices in 4.5 s for {len(r.lines(n))} lines")
 
 
 def sc_never(r):

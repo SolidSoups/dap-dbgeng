@@ -21,6 +21,8 @@ import dbgeng_short as s
 
 PACE = float(os.environ.get("PACE", "1"))  # under 1: faster than a person, only for hunting a known fault
 
+CALLS = os.environ.get("CALLS") == "1"  # every logpoint of `edits` calls a function
+
 
 def nap(low, high):
     time.sleep(random.uniform(low, high) * PACE)
@@ -161,10 +163,10 @@ def edits(h, seconds):
         nonlocal number, text
         number += 1
         text = f"LP{number}"
-        return [{"line": BUSY, "logMessage": text + random.choice(["", "", "", " {Count - Count}"])}]
+        return [{"line": BUSY, "logMessage": text + (" {File1(Count - Count)}" if CALLS else random.choice(["", "", "", " {Count - Count}"]))}]
 
     def shown():
-        return [bp["logMessage"].replace("{Count - Count}", "0") for bp in current]
+        return [bp["logMessage"].replace("{Count - Count}", "0").replace("{File1(Count - Count)}", "1") for bp in current]
 
     current = logpoint()
     h.answered([h.send(CPP, current)], "first")
