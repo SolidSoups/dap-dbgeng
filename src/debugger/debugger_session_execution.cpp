@@ -17,7 +17,8 @@ void debugger_session::continue_()
     // describe a previous stop.
     last_exception_.reset();
     stepping_ = false;
-    execute_debugger_command("g", "Could not continue execution");
+    const bool handled = std::exchange(resume_handled_, false);
+    execute_debugger_command(handled ? "gh" : "g", "Could not continue execution");
 }
 
 void debugger_session::step_into()
@@ -119,12 +120,13 @@ bool debugger_session::handle_stray_int3(std::uint64_t address)
     {
         first_break_in_seen_ = true;
     }
-    facts.stop_wanted = first_break_in || (is_stop_wanted && is_stop_wanted());
+    facts.stop_wanted = first_break_in || is_call_break_in_wanted() || (is_stop_wanted && is_stop_wanted());
 
     ULONG tid = 0;
     (void)system_objects_->GetCurrentThreadSystemId(&tid);
     const util::int3_kind kind = util::classify_int3(facts);
-    if (kind == util::int3_kind::engine_break_in)
+    last_int3_was_break_in_ = kind == util::int3_kind::engine_break_in;
+    if (last_int3_was_break_in_)
     {
         interrupt_sent_tick_.store(0);
     }

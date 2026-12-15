@@ -10,6 +10,7 @@ add_library(dap-dbgeng-objects OBJECT
   dap/dap_server.cpp
   debugger/debugger_session.cpp
   debugger/debugger_session_breakpoints.cpp
+  debugger/debugger_session_calls.cpp
   debugger/debugger_session_command.cpp
   debugger/debugger_session_execution.cpp
   debugger/debugger_session_inspection.cpp
@@ -23,6 +24,7 @@ add_library(dap-dbgeng-objects OBJECT
   service/dap_server_session_events.cpp
   service/dap_server_attach.cpp
   service/dap_server_configuration_done.cpp
+  service/dap_server_calls.cpp
   service/dap_server_continue.cpp
   service/dap_server_data_breakpoint_info.cpp
   service/dap_server_disassemble.cpp

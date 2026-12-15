@@ -82,6 +82,27 @@ class debugger_session
     void interrupt();
     void wait_for_event(std::uint32_t timeout = INFINITE);
 
+    // Function calls (debugger_session_calls.cpp) -----------------------------
+    // Runs a function on the current thread, which must be stopped at one of the
+    // adapter's breakpoints, and returns with the target stopped and the thread as
+    // it was. A call that takes too long is left running; its thread is restored
+    // when it returns. Wait loop only, never from an engine callback.
+    call_result call_function(const std::string &key, std::uint64_t address,
+                              const std::vector<call_argument> &arguments);
+    // An earlier call with this key was left running and hasn't returned.
+    bool is_call_running(const std::string &key) const;
+    // Before evaluating a breakpoint hit: forgets the previous hit's surfaced stop.
+    void begin_hit_evaluation();
+    // A call in this hit ended with a stop of another thread that the user must see
+    // (already reported): don't resume.
+    bool call_surfaced_stop() const;
+    // Asked during a call: a pause, breakpoint update or disconnect wants the target.
+    std::function<bool()> is_call_abandon_wanted;
+    // Asked during a call: the breakpoint has no condition, hit count or log message.
+    std::function<bool(std::uint32_t)> is_plain_breakpoint;
+    // The address of a symbol ("module!name"), 0 if unknown.
+    std::uint64_t try_get_symbol_offset(const std::string &name);
+
     // Breakpoints -------------------------------------------------------------
     std::uint32_t set_breakpoint(const std::string &file_path, int line);
     std::vector<source_breakpoint_result> set_source_breakpoints(const std::string &file_path,
@@ -191,6 +212,29 @@ class debugger_session
     class event_callbacks;
     // COM output-callback shim, routes text into the capture buffer / forwards.
     class output_callbacks;
+
+    enum class call_stop;
+    struct call_slot;
+    struct call_state;
+    std::shared_ptr<call_state> calls_; // shared_ptr: the type stays incomplete here
+    call_state &ensure_call_state();
+    call_slot *prepare_call_slot(std::string &error);
+    call_result run_call(call_slot &slot, const std::string &key, std::uint64_t address,
+                         const std::vector<call_argument> &arguments);
+    bool restore_called_thread(call_slot &slot);
+    std::optional<unsigned long> handle_exception_for_calls(std::uint32_t code, std::uint64_t address,
+                                                            bool first_chance);
+    std::optional<unsigned long> handle_breakpoint_for_calls(std::uint32_t breakpoint_id, std::uint64_t address);
+    bool is_silent_call_stop() const;
+    bool is_call_break_in_wanted() const;
+    void note_process_exit_for_calls();
+    bool is_call_stub_address(std::uint64_t address) const;
+    // The last reported breakpoint hit: the only place a call may start.
+    std::uint32_t hit_thread_ = 0;
+    std::uint64_t hit_address_ = 0;
+    // The next `g` must mark the last exception as handled.
+    bool resume_handled_ = false;
+    bool last_int3_was_break_in_ = false;
 
     void wire_events();
     void execute_debugger_command(const std::string &command, const std::string &message);

@@ -24,6 +24,28 @@ __declspec(dllexport) __declspec(noinline) int Long(int ms){ Sleep(ms); return 1
 __declspec(dllexport) __declspec(noinline) int Spin(int ms){ ULONGLONG e=GetTickCount64()+ms; while(GetTickCount64()<e){} return 15; }
 __declspec(dllexport) __declspec(noinline) int Never(){ WaitForSingleObject(g_never,INFINITE); return 16; }
 }
+extern "C" {
+__declspec(dllexport) int g_seven = 7;
+__declspec(dllexport) __declspec(noinline) int FastFail(){ __fastfail(7); return 0; }
+static volatile long g_signal=0;
+__declspec(dllexport) __declspec(noinline) int LongAndSignal(int ms){ if(InterlockedIncrement(&g_signal)==1){ Sleep(300); g_signal=100; } Sleep(ms); return 18; }
+}
+// C++ frames with line and unwind data, each on its own thread
+static volatile long g_work=0, g_plain=0;
+__declspec(noinline) static void Work(){
+    InterlockedIncrement(&g_work); // WORK LINE
+    InterlockedIncrement(&g_work);
+}
+__declspec(noinline) static void Plain(){
+    InterlockedIncrement(&g_plain); // PLAIN LINE
+    InterlockedIncrement(&g_plain);
+    InterlockedIncrement(&g_plain);
+    InterlockedIncrement(&g_plain);
+    InterlockedIncrement(&g_plain);
+}
+static DWORD WINAPI WorkLoop(LPVOID){ for(;;){ Work(); Sleep(30); } }
+static DWORD WINAPI PlainLoop(LPVOID){ for(;;){ Plain(); Sleep(400); } }
+static DWORD WINAPI BreakLoop(LPVOID){ for(;;){ if(g_signal==100){ g_signal=200; __debugbreak(); } Sleep(10); } }
 static __declspec(align(32)) unsigned char g_pat[512];
 static bool Check(){
     __declspec(align(32)) unsigned char out[0x280]; memset(out,0,sizeof out);
@@ -46,6 +68,7 @@ int main(int argc,char** argv){ SetUnhandledExceptionFilter(Last);
     // holds each lock most of the time, so a call often finds it taken by a frozen thread
     CreateThread(0,0,[](LPVOID)->DWORD{ for(;;){ EnterCriticalSection(&g_cs); Sleep(15); LeaveCriticalSection(&g_cs); Sleep(2);} },0,0,0);
     CreateThread(0,0,[](LPVOID)->DWORD{ for(;;){ AcquireSRWLockExclusive(&g_srw); Sleep(15); ReleaseSRWLockExclusive(&g_srw); Sleep(2);} },0,0,0);
+    CreateThread(0,0,WorkLoop,0,0,0); CreateThread(0,0,PlainLoop,0,0,0); CreateThread(0,0,BreakLoop,0,0,0);
     printf("pid %lu\n",GetCurrentProcessId());
     long last=0; for(int t=0;;++t){ Sleep(1000); long n=g_hot; printf("t%d hot %ld (+%ld) dtors %ld\n",t,n,n-last,g_dtors); last=n; if(t>90) return 0; }
 }

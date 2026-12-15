@@ -331,6 +331,7 @@ void dap_server::dispose_debugger_session()
     conditional_breakpoint_conditions_by_id_.clear();
     conditional_breakpoint_ids_by_path_.clear();
     logpoint_messages_by_id_.clear();
+    crashed_calls_.clear();
     hit_conditions_by_id_.clear();
     hit_counts_by_id_.clear();
     reset_suspended_state();
@@ -533,6 +534,15 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
     // Late hits on removed breakpoints and unwanted engine break-ins are
     // continued as handled; a user's int3 always stops (util/stray_break.h).
     session.swallow_stray_int3s = true;
+    session.is_call_abandon_wanted = [this]() {
+        std::lock_guard<std::mutex> lock(silent_stop_gate_);
+        return silent_stop_claimed_;
+    };
+    session.is_plain_breakpoint = [this](std::uint32_t breakpoint_id) {
+        const int id = static_cast<int>(breakpoint_id);
+        return conditional_breakpoint_conditions_by_id_.count(id) == 0 && hit_conditions_by_id_.count(id) == 0 &&
+               logpoint_messages_by_id_.count(id) == 0;
+    };
 
     session.on_break_hit = [this]() {
         if (skip_next_break_hit_event_.load())
@@ -962,6 +972,7 @@ void dap_server::clear_conditional_breakpoint_state(const std::string &source_pa
     {
         conditional_breakpoint_conditions_by_id_.erase(breakpoint_id);
         logpoint_messages_by_id_.erase(breakpoint_id);
+        std::erase_if(crashed_calls_, [&](const auto &call) { return call.first == breakpoint_id; });
         hit_conditions_by_id_.erase(breakpoint_id);
         hit_counts_by_id_.erase(breakpoint_id);
     }
@@ -1054,6 +1065,7 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
         // Visual Studio's order: condition, then hit count (counting only hits
         // whose condition passed), then log or stop. A condition that can't be
         // evaluated stops, so a typo never silently skips.
+        session.begin_hit_evaluation();
         bool stop = true;
         const auto condition = conditional_breakpoint_conditions_by_id_.find(id);
         if (condition != conditional_breakpoint_conditions_by_id_.end())
@@ -1074,7 +1086,7 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
             if (log != logpoint_messages_by_id_.end())
             {
                 queue_session_event(nlohmann::json(
-                    factory::create_output_event(format_logpoint_message(session, log->second) + "\n")));
+                    factory::create_output_event(format_logpoint_message(session, id, log->second) + "\n")));
                 stop = false;
             }
         }
@@ -1092,6 +1104,12 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
         in_silent_stop_ = false;
         const bool claimed = silent_stop_claimed_;
         silent_stop_claimed_ = false;
+        if (session.call_surfaced_stop())
+        {
+            // During a function call another thread stopped in a way the user must
+            // see; the callbacks reported it, and it serves a claim as well.
+            return false;
+        }
         if (stop || claimed)
         {
             gate.unlock();
@@ -1122,8 +1140,12 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
 
 // Replaces each {expression} in a DAP logMessage with its value in the hit
 // frame, formatted like a watch. "{{" and "}}" are literal braces.
-std::string dap_server::format_logpoint_message(debugger::debugger_session &session, const std::string &message)
+std::string dap_server::format_logpoint_message(debugger::debugger_session &session, int breakpoint_id,
+                                                const std::string &message)
 {
+    static const bool test_calls = ::GetEnvironmentVariableA("DAPDBGENG_TEST_CALLS", nullptr, 0) != 0;
+    // Calls run last: one that is left running ends with the engine on another thread.
+    std::vector<std::pair<std::string, std::string>> calls; // text before it, expression
     std::string out;
     std::size_t i = 0;
     while (i < message.size())
@@ -1148,6 +1170,13 @@ std::string dap_server::format_logpoint_message(debugger::debugger_session &sess
             break;
         }
         const std::string expression = message.substr(i + 1, close - i - 1);
+        if (test_calls && expression.rfind("$call ", 0) == 0)
+        {
+            calls.emplace_back(std::move(out), expression);
+            out.clear();
+            i = close + 1;
+            continue;
+        }
         try
         {
             // Data model first, so natvis applies ({Name} of an FString prints its text).
@@ -1167,7 +1196,12 @@ std::string dap_server::format_logpoint_message(debugger::debugger_session &sess
         }
         i = close + 1;
     }
-    return out;
+    std::string line;
+    for (const auto &[before, expression] : calls)
+    {
+        line += before + run_test_call(session, breakpoint_id, expression);
+    }
+    return line + out;
 }
 
 bool dap_server::try_auto_continue_kernel_initial_break(debugger::debugger_session &session)

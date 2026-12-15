@@ -32,6 +32,9 @@ powershell -ExecutionPolicy Bypass -File scripts\With-DevEnv.ps1 cmake --build b
 powershell -ExecutionPolicy Bypass -File scripts\With-DevEnv.ps1 ctest --test-dir build/windows-x64-release -R dap-dbgeng-tests
 ```
 
+16 tests that drive a real engine skip themselves without one. To run them too, build everything (leave out `--target`) and
+set `DAP_DBGENG_WINDBG_PATH=C:\Windows\System32\dbgeng.dll`.
+
 The adapter writes its log to stderr. nvim-dap shows it in `%LOCALAPPDATA%\nvim-data\dap.log` with
 `:lua require("dap").set_log_level("TRACE")`; the test scripts append it to `dbgeng_stderr.txt` in the current
 folder.
@@ -58,6 +61,8 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `killtest.py <pid>` | kills the adapter while attached: **costs you the editor**, use a throwaway one |
 | `rescue.py <pid>` | unfreezes an editor left suspended by a dead adapter (only after a pause stop) |
 | `dump.py <dmp> [command …]` | opens a crash minidump and runs debugger commands on it |
+| `edtest.py <pid> <scenario ...>` | scenarios the way Neovim drives the adapter; the `calls*` ones need `DAPDBGENG_TEST_CALLS=1` |
+| `call-engine-probe/calltest.py [scenario ...]` | function calls from logpoints on its own `ce.exe` (`build.cmd` first); needs no editor |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |
 
 All engine-line tests use `Engine/Source/Runtime/Slate/Private/Framework/Application/SlateApplication.cpp:1631`

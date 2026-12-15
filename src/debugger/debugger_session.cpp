@@ -112,9 +112,14 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             owner_->adapter_breakpoint_addresses_.insert(offset);
         }
+        const std::uint32_t id = owner_->get_last_breakpoint_id();
+        if (const auto during_call = owner_->handle_breakpoint_for_calls(id, offset))
+        {
+            return *during_call;
+        }
         if (owner_->on_breakpoint_hit)
         {
-            owner_->on_breakpoint_hit(owner_->get_last_breakpoint_id());
+            owner_->on_breakpoint_hit(id);
         }
         return DEBUG_STATUS_BREAK;
     }
@@ -126,6 +131,11 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
             return DEBUG_STATUS_NO_CHANGE;
         }
         owner_->last_event_swallowed_ = false;
+        if (const auto for_call = owner_->handle_exception_for_calls(exception->ExceptionCode,
+                                                                     exception->ExceptionAddress, first_chance != 0))
+        {
+            return *for_call;
+        }
         // A first-chance C++ EH exception (0xE06D7363) stops only when the
         // 'cpp' filter is enabled; returning BREAK here would override the
         // engine's sxd disposition and stop on every locally caught throw.
@@ -207,6 +217,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
 
     STDMETHOD(ExitProcess)(ULONG exit_code) override
     {
+        owner_->note_process_exit_for_calls();
         if (owner_->on_process_exited)
         {
             owner_->on_process_exited(static_cast<int>(exit_code));
@@ -289,6 +300,10 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
                         owner_->on_exception_hit(static_cast<int>(0x80000003u));
                     }
                 }
+            }
+            if (owner_->is_silent_call_stop())
+            {
+                return DEBUG_STATUS_NO_CHANGE;
             }
             if (owner_->on_break_hit)
             {
@@ -485,6 +500,7 @@ debugger_session::~debugger_session()
     {
     }
 
+    calls_.reset(); // holds an engine interface: before the engine is unloaded
     if (event_callbacks_ != nullptr)
     {
         event_callbacks_->Release();

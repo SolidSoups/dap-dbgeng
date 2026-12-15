@@ -543,8 +543,18 @@ std::optional<source_location> debugger_session::try_get_frame_source(std::uint6
 // ---------------------------------------------------------------------------
 // Memory / disassembly
 // ---------------------------------------------------------------------------
+std::uint64_t debugger_session::try_get_symbol_offset(const std::string &name)
+{
+    ULONG64 offset = 0;
+    return SUCCEEDED(symbols_->GetOffsetByName(name.c_str(), &offset)) ? offset : 0;
+}
+
 std::optional<std::string> debugger_session::try_get_frame_name(std::uint64_t instruction_offset)
 {
+    if (is_call_stub_address(instruction_offset))
+    {
+        return "[function call made by the debugger]";
+    }
     std::vector<char> buffer(kSymbolBufferBytes);
     ULONG name_size = 0;
     ULONG64 displacement = 0;

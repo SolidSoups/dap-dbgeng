@@ -308,7 +308,18 @@ class dap_server : public protocol::dap_service
     bool try_auto_continue_kernel_initial_break(debugger::debugger_session &session);
     static std::optional<bool> try_evaluate_conditional_breakpoint(debugger::debugger_session &session,
                                                                    const std::string &condition);
-    static std::string format_logpoint_message(debugger::debugger_session &session, const std::string &message);
+    std::string format_logpoint_message(debugger::debugger_session &session, int breakpoint_id,
+                                        const std::string &message);
+    // Test hook for function calls (DAPDBGENG_TEST_CALLS set): `$call module!function
+    // returns [i:1 d:2.5 f:0.25 p:module!variable]`, returns = int i64 ptr f32 f64 void.
+    std::string run_test_call(debugger::debugger_session &session, int breakpoint_id, const std::string &expression);
+    // The text a logpoint prints for a call, always on one line.
+    std::string call_for_logpoint(debugger::debugger_session &session, int breakpoint_id,
+                                  const std::string &expression, std::uint64_t address,
+                                  const std::vector<debugger::call_argument> &arguments, const std::string &returns);
+    // Calls that crashed, by breakpoint id and expression: not repeated until the
+    // breakpoint is edited, because a lock the function held stays held.
+    std::set<std::pair<int, std::string>> crashed_calls_;
     // Conditions, hit counts and logpoints are decided after WaitForEvent
     // returns, not inside dbgeng's Breakpoint callback: the callback only records
     // the hit and lets the engine break. Evaluating there and resuming with 'g'

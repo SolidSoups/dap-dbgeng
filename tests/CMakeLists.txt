@@ -12,6 +12,7 @@ add_executable(dap-dbgeng-tests
   support/test_environment.cpp
   transport/dap_trace_recorder_tests.cpp
   util/base64_tests.cpp
+  util/call_stub_tests.cpp
   util/dap_argument_reader_tests.cpp
   util/debugger_session_dap_factory_tests.cpp
   util/stray_break_tests.cpp

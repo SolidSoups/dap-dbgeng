@@ -586,9 +586,83 @@ def sc_mt_condition(s):
     s.run_free(3, "after clearing", prefix="none")
 
 
+# Function calls, through the adapter's test hook (start this script with DAPDBGENG_TEST_CALLS=1).
+CORE = "UnrealEditor_Core!"
+MALLOC = "{$call " + CORE + "FMemory::Malloc ptr i:64 i:0}"  # leaks 64 bytes a hit
+UELOG = "{$call " + CORE + "FGenericPlatformMemory::GetConstants ptr}"  # does a UE_LOG
+NAP = "{$call " + CORE + "FWindowsPlatformProcess::SleepNoStats void f:%s}"
+
+
+def check_pointers(s, lines, what):
+    bad = [l for l in lines if not re.fullmatch(r"LPC 0x[0-9a-f]{6,}\n", l)]
+    s.check(lines and not bad, f"{what}: {len(lines)} calls, {len(set(lines))} different results, wrong {bad[:3]}")
+
+
+def sc_calls(s):
+    """A logpoint on the game thread every frame that allocates with the engine's allocator, then one that logs with UE_LOG."""
+    s.cont()
+    for what, call in [("FMemory::Malloc", MALLOC), ("UE_LOG", UELOG)]:
+        s.set_bps(SLATE, [], "clear")
+        s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LPC " + call}], what)
+        check_pointers(s, s.run_free(8, what, expect_lines=30, prefix="LPC"), what)
+
+
+def sc_calls_threads(s):
+    """Allocator calls from a line many threads run, with pauses and a breakpoint on the game thread meanwhile."""
+    s.set_bps(SLEEP, [{"line": L_SLEEP, "logMessage": "LPC " + MALLOC}])
+    s.cont()
+    check_pointers(s, s.run_free(8, "many threads", expect_lines=30, prefix="LPC"), "many threads")
+    for i in range(3):
+        n = s.d.mark()
+        s.req("pause", {"threadId": s.tid or 1}, 10)
+        s.wait_stop(n, f"pause {i + 1}")
+        s.cont()
+        s.run_free(2, f"after pause {i + 1}", prefix="LPC")
+    n = s.d.mark()
+    s.set_bps(SLATE, [{"line": L_BP}], "breakpoint meanwhile")
+    s.wait_stop(n, "breakpoint on the game thread")
+    s.set_bps(SLATE, [], "remove it")
+    s.cont()
+    s.run_free(3, "after the breakpoint", prefix="LPC")
+
+
+def sc_calls_left_running(s):
+    """A 2 s call on the game thread, paused in the middle: labelled stack, continue, the editor goes on."""
+    n = s.cont()
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LPC " + NAP % "2.0"}])
+    time.sleep(1)
+    s.req("pause", {"threadId": s.tid or 1}, 10)
+    s.wait_stop(n, "pause during the call")
+    s.check("LPC <call failed: interrupted>\n" in s.d.lp_lines(n, "LPC"), f"line {s.d.lp_lines(n, 'LPC')}")
+    th = (s.req("threads", timeout=10).get("body") or {}).get("threads", [])
+    main_thread = min(th, key=lambda t: t["id"])["id"]
+    for tid in [main_thread] + [t["id"] for t in th]:
+        fr = (s.req("stackTrace", {"threadId": tid, "levels": 60}, 20).get("body") or {}).get("stackFrames", [])
+        names = [(f.get("name") or "?") for f in fr]
+        at = next((i for i, f in enumerate(names) if "function call made by" in f), None)
+        if at is not None:
+            break
+    if s.check(at is not None, "a thread shows the labelled frame"):
+        log(f"      stack: {names[max(0, at - 1):at + 5]} ... {len(names)} frames, last {names[-1]}")
+        s.check("Tick" in names[at + 1], "the frame under it is the function with the logpoint")
+        s.check(len(names) > at + 8, "the callers below it are there")
+    s.set_bps(SLATE, [], "remove while the call is out")
+    s.cont()
+    time.sleep(2.5)
+    s.run_free(4, "after the call returned", prefix="LPC")
+
+
+def sc_calls_detach(s):
+    """Detach in the middle of a 2 s call on the game thread."""
+    s.cont()
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LPC " + NAP % "2.0"}])
+    time.sleep(1)
+
+
 SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
                                           sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
-                                          sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_mt_condition]}
+                                          sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_mt_condition,
+                                          sc_calls, sc_calls_threads, sc_calls_left_running, sc_calls_detach]}
 
 
 def main():

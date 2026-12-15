@@ -8,6 +8,8 @@
 #include <functional>
 #include <chrono>
 #include <thread>
+#include <atomic>
+#include <utility>
 using u64=unsigned long long; using u8=unsigned char;
 static double now(){ static auto t0=std::chrono::steady_clock::now(); return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count(); }
 #define CK(x) do{ HRESULT h_=(x); if(FAILED(h_)){ printf("FAILED %s %#lx line %d\n",#x,h_,__LINE__); } }while(0)
@@ -19,14 +21,15 @@ static bool inCall=false; static DWORD callTid=0; static u64 bpAddr=0; static bo
 static int hits=0, skipped=0, skippedOther=0, notHandled=0, lastSlot=-1, late=0, breakins=0; static DWORD hitTid=0; static int why=0; // 1 bp 2 slot int3 3 break-in 4 other
 static int stale=0; static double deadline=0; static int fatal=0, filterStops=0; static u64 dbgBreak=0; static bool restoreYmm=true; static bool attached=false; static std::string excLog;
 static DWORD curTid(){ ULONG t=0; O->GetCurrentThreadSystemId(&t); return t; }
+struct Slot; static bool cbFinish=false; static int cbDone=0, rehits=0; static DWORD restoredTid=0; static double restoredAt=0; static void finishInCallback(int i);
 struct Ev: DebugBaseEventCallbacks{
   STDMETHOD_(ULONG,AddRef)(){return 1;} STDMETHOD_(ULONG,Release)(){return 1;}
   STDMETHOD(GetInterestMask)(PULONG m){ *m=DEBUG_EVENT_BREAKPOINT|DEBUG_EVENT_EXCEPTION|DEBUG_EVENT_EXIT_PROCESS; return S_OK; }
-  STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT){ DWORD t=curTid(); if(inCall){ if(t==callTid) ++skipped; else ++skippedOther; if(deadline&&now()>deadline){ why=6; return DEBUG_STATUS_BREAK; } return DEBUG_STATUS_GO; } ++hits; hitTid=t; why=1; return DEBUG_STATUS_BREAK; }
+  STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT){ DWORD t=curTid(); if(t==restoredTid){ if(now()-restoredAt<1.5) ++rehits; restoredTid=0; } if(inCall){ if(t==callTid) ++skipped; else ++skippedOther; if(deadline&&now()>deadline){ why=6; return DEBUG_STATUS_BREAK; } return DEBUG_STATUS_GO; } ++hits; hitTid=t; why=1; return DEBUG_STATUS_BREAK; }
   STDMETHOD(ExitProcess)(ULONG code){ printf("%8.0f TARGET EXITED %#lx\n",now(),code); why=9; return DEBUG_STATUS_BREAK; }
   STDMETHOD(Exception)(PEXCEPTION_RECORD64 r,ULONG first){ DWORD t=curTid();
     if(r->ExceptionCode==0x80000003){
-      for(int i=0;i<8;++i) if(slots[i].active&&r->ExceptionAddress==slots[i].base+0x40){ lastSlot=i; hitTid=t; why=2; return DEBUG_STATUS_BREAK; }
+      for(int i=0;i<8;++i) if(slots[i].active&&r->ExceptionAddress==slots[i].base+0x40){ if(cbFinish&&!(inCall&&t==callTid)){ finishInCallback(i); return DEBUG_STATUS_GO_HANDLED; } lastSlot=i; hitTid=t; why=2; return DEBUG_STATUS_BREAK; }
       if(r->ExceptionAddress==dbgBreak){ ++breakins; why=3; hitTid=t; return DEBUG_STATUS_BREAK; }
       if(r->ExceptionAddress==bpAddr&&!bpLive){ ++late; why=7; return DEBUG_STATUS_GO_HANDLED; }
     }
@@ -72,6 +75,7 @@ static void begin(Slot& s,u64 fn,std::vector<Arg>& a){ s.tid=curTid(); saveCtx(s
   CONTEXT c=*s.ctx; c.ContextFlags=CONTEXT_ALL; c.Rsp=((s.ctx->Rsp-256)&~0xFull)-8; c.Rip=s.base; c.EFlags&=~0x400u; u64* g[4]={&c.Rcx,&c.Rdx,&c.R8,&c.R9}; M128A* x[4]={&c.Xmm0,&c.Xmm1,&c.Xmm2,&c.Xmm3};
   for(size_t i=0;i<a.size()&&i<4;++i){ if(a[i].fp){ x[i]->Low=a[i].v; x[i]->High=0; } else *g[i]=a[i].v; } CK(A->SetThreadContext(&c,sizeof c)); s.active=true; }
 static void finish(Slot& s,Res& r){ u64 d[4]={}; ReadProcessMemory(hp,(void*)(s.base+RAX),d,32,0); r.rax=d[0]; memcpy(&r.xmm,&d[1],8); r.status=(int)d[2]; restoreCtx(s); }
+static void finishInCallback(int i){ Res q{}; restoredTid=slots[i].tid; finish(slots[i],q); restoredAt=now(); ++cbDone; printf("%8.0f   finished inside the callback: status %d rax %llu\n",now(),q.status,q.rax&0xffffffff); }
 static int grace=0; static bool stoppedAtCap=false;
 static Res run(u64 fn,std::vector<Arg> a,int freezeMs,int capMs,bool){ int i=nextSlot; Slot& s=slots[i]; if(!s.base) makeSlot(s); Res r{}; double t0=now(); 
   if(!tableDone[i]){ tableDone[i]=true; Res q=run((u64)GetProcAddress(GetModuleHandleA("ntdll"),"RtlAddFunctionTable"),{I(s.base+0x240),I(1),I(s.base)},200,2000); printf("  RtlAddFunctionTable via the engine: status %d rax %llu %.1f ms\n",q.status,q.rax&0xff,q.ms); }
@@ -88,10 +92,10 @@ int main(int c,char** v){ setvbuf(stdout,0,_IONBF,0); pid=atoi(v[1]); std::strin
   if(!crState||!chState){ printf("no thread state change API\n"); return 1; }
   CK(DebugCreate(__uuidof(IDebugClient5),(void**)&C)); C->QueryInterface(__uuidof(*K),(void**)&K); C->QueryInterface(__uuidof(*S),(void**)&S); C->QueryInterface(__uuidof(*O),(void**)&O); C->QueryInterface(__uuidof(*M),(void**)&M); C->QueryInterface(__uuidof(*A),(void**)&A); C->SetEventCallbacks(&ev);
   char dir[MAX_PATH]; GetModuleFileNameA(0,dir,MAX_PATH); *strrchr(dir,'\\')=0; S->SetSymbolPath(dir); K->AddEngineOptions(DEBUG_ENGOPT_INITIAL_BREAK); CK(C->AttachProcess(0,pid,DEBUG_ATTACH_DEFAULT)); CK(waitEv(5000)); C->AddProcessOptions(DEBUG_PROCESS_DETACH_ON_EXIT); S->Reload("/f ce.exe");
-  bpAddr=sym("ce!HotBp"); K->Execute(0,"bp ce!HotBp",0); bpLive=true; long h0=hot(); go();
+  bpAddr=sym("ce!HotBp"); K->Execute(0,"bp ce!HotBp",0); bpLive=true; if(mode=="calls_sxd") CK(K->Execute(0,"sxd bpe; sxd av",0)); long h0=hot(); go();
   if(mode=="noymm") restoreYmm=false;
   if(mode=="plain"){ for(int i=0;i<500&&hit(3000);++i) go(); }
-  else if(mode=="calls"||mode=="leak"||mode=="noymm"){ struct T{const char* n; std::vector<Arg> a; int kind; double want; int st;}; u64 pi=sym("ce!g_hot"); (void)pi;
+  else if(mode=="calls"||mode=="calls_sxd"||mode=="leak"||mode=="noymm"){ struct T{const char* n; std::vector<Arg> a; int kind; double want; int st;}; u64 pi=sym("ce!g_hot"); (void)pi;
     u64 seven=(u64)VirtualAllocEx(hp,0,4096,MEM_COMMIT,PAGE_READWRITE); int sv=7; WriteProcessMemory(hp,(void*)seven,&sv,4,0);
     std::vector<T> ts={{"Twice",{I(21)},0,42,1},{"Mix",{I(1),F64(2.5),I(seven),F32(0.25f)},1,10.75,1},{"DirtyAll",{},0,7,1},{"ThrowCatch",{},0,13,1},{"ThrowOut",{I(1)},0,0,2},{"Av",{I(0)},0,0,2},{"Brk",{I(1)},0,0,2},{"HitsBp",{},0,17,1},{"LockFn",{},0,11,1},{"SrwFn",{},0,12,1},{"Long",{I(50)},0,14,1}};
     if(mode=="noymm") ts={{"DirtyAll",{},0,7,1}};
@@ -103,12 +107,23 @@ int main(int c,char** v){ setvbuf(stdout,0,_IONBF,0); pid=atoi(v[1]); std::strin
   else if(mode=="kill"){ hit(3000); std::thread([]{ Sleep(300); printf("%8.0f killing the debugger with the other threads frozen\n",now()); TerminateProcess(GetCurrentProcess(),77); }).detach(); Res r=run(sym("ce!Long"),{I(2000)},5000,6000); }
   else if(mode=="kill_control"){ for(int i=0;i<50&&hit(3000);++i) go(); printf("killing the debugger, breakpoint armed, no call made\n"); waitEv(5); TerminateProcess(GetCurrentProcess(),77); }
   else if(mode=="kill_nobp"){ hit(3000); K->Execute(0,"bc *",0); bpLive=false; std::thread([]{ Sleep(300); printf("%8.0f killing the debugger mid-call, others frozen, no breakpoint in memory\n",now()); TerminateProcess(GetCurrentProcess(),77); }).detach(); Res r=run(sym("ce!Long"),{I(2000)},5000,6000); printf("unexpected return %d\n",r.status); }
-  else if(mode=="latehit"||mode=="latehit_nofix"){ fixLate=mode=="latehit"; int froze=0,rounds=0; for(;rounds<60;++rounds){ if(!bpLive){ K->Execute(0,"bp ce!HotBp",0); bpLive=true; go(); } for(int i=0;i<30&&hit(1000);++i) go(); if(!hit(1000)) break; K->Execute(0,"bc *",0); bpLive=false; go(); long a=hot(); double e=now()+250; HRESULT h=S_FALSE; while(now()<e){ h=waitEv(50); if(h==S_OK&&(fixLate||why!=7)) go(); if(h==S_OK&&why==7) { Sleep(200); break; } } long b=hot(); if(b-a<10) { ++froze; go(); } (void)h; { std::thread w([]{ Sleep(30); K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); }); for(int q=0;q<20;++q){ if(waitEv(500)==S_OK){ if(why==3) break; go(); } } w.join(); } }
+  else if(mode=="latehit"||mode=="latehit_nofix"||mode=="latehit_sxd"){ fixLate=mode=="latehit"; if(mode=="latehit_sxd") CK(K->Execute(0,"sxd bpe",0)); int froze=0,rounds=0; for(;rounds<60;++rounds){ if(!bpLive){ K->Execute(0,"bp ce!HotBp",0); bpLive=true; go(); } for(int i=0;i<30&&hit(1000);++i) go(); if(!hit(1000)) break; K->Execute(0,"bc *",0); bpLive=false; go(); long a=hot(); double e=now()+250; HRESULT h=S_FALSE; while(now()<e){ h=waitEv(50); if(h==S_OK&&(fixLate||why!=7)) go(); if(h==S_OK&&why==7) { Sleep(200); break; } } long b=hot(); if(b-a<10) { ++froze; go(); } (void)h; { std::thread w([]{ Sleep(30); K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); }); for(int q=0;q<20;++q){ if(waitEv(500)==S_OK){ if(why==3) break; go(); } } w.join(); } }
     printf("%d rounds of clearing: late hits %d, resumed by the wait loop %d, target found stopped %d\n",rounds,late,lateStops,froze); }
   else if(mode=="tmo"){ K->Execute(0,"bc *",0); bpLive=false; waitEv(1); 
     auto ask=[&](const char* label,int prior){ go(); for(int i=0;i<prior;++i) waitEv(100); int b0=breakins; double t0=now(); std::thread w([]{ Sleep(200); HRESULT h=K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); if(h) printf("SetInterrupt %#lx\n",h); }); HRESULT h=waitEv(3000); double ms=now()-t0; w.join(); printf("%-34s wait %#lx why %d break-in %s after %.0f ms",label,h,why,breakins>b0?"yes":"NO",ms);
       ULONG st=0; K->GetExecutionStatus(&st); printf(" status %lu",st); if(h!=S_OK&&!goAfterTimeout){ int n=0; while(n<5){ ++n; K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); if(waitEv(1000)==S_OK) break; } printf(" | retry: why %d after %d more",why,n); } printf("\n"); };
     goAfterTimeout=true; for(int r=0;r<4;++r){ ask("no timeout before the interrupt",0); ask("1 timeout before",1); ask("5 timeouts before",5); } }
+  else if(mode=="early"){ K->Execute(0,"bc *",0); bpLive=false; waitEv(1); goAfterTimeout=true; CK(K->Execute(0,"sxd bpe",0));
+    // stop first, then: go, interrupt at a chosen moment around the start of WaitForEvent, resend every 300 ms
+    K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); waitEv(2000);
+    auto one=[&](int us){ go(); int b0=breakins; std::atomic<int> sent{0}; std::atomic<bool> done{false}; double t0=now(); HANDLE gate=CreateEvent(0,1,0,0);
+      if(us<0){ K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); sent=1; }
+      std::thread w([&]{ WaitForSingleObject(gate,INFINITE); if(us>=0){ double e=now()+us/1000.0; while(now()<e); K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); sent=1; } for(int q=0;q<10&&!done;++q){ for(int z=0;z<30&&!done;++z) Sleep(10); if(!done){ K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); ++sent; } } });
+      SetEvent(gate); HRESULT h=K->WaitForEvent(0,INFINITE); done=true; double ms=now()-t0; w.join(); (void)h; int extra=0; go(); while(K->WaitForEvent(0,60)==S_OK){ ++extra; go(); } K->SetExecutionStatus(DEBUG_STATUS_GO); K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); std::thread x([]{Sleep(30);K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);}); K->WaitForEvent(0,3000); x.join(); go(); while(K->WaitForEvent(0,60)==S_OK) go(); K->SetExecutionStatus(DEBUG_STATUS_GO); std::thread y([]{Sleep(30);K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);}); K->WaitForEvent(0,3000); y.join(); (void)b0; return std::make_pair(sent.load(),ms); };
+    for(int us:{-1,0,2,5,10,20,50,100,300}){ int lost=0,n=20; double mx=0; int mxs=0; for(int i=0;i<n;++i){ auto r=one(us); if(r.first>1) ++lost; if(r.second>mx)mx=r.second; if(r.first>mxs)mxs=r.first; } printf("interrupt %4d us after go: first one lost %d/%d, worst stop after %.0f ms with %d sent\n",us,lost,n,mx,mxs); } }
+  else if(mode=="cb"){ cbFinish=true; CK(K->Execute(0,"sxd bpe",0)); int brk=0,other=0;
+    for(int q=0;q<12;++q){ nextSlot=0; if(!hit(3000)) break; Res r=run(sym("ce!Long"),{I(700)},100,300); if(stoppedAtCap) go(); stoppedAtCap=false; int d0=cbDone; double e=now()+900; while(now()<e){ HRESULT h=waitEv(100); if(h==S_OK){ if(why==1) ++other; else ++brk; go(); } } if(cbDone==d0) printf("call %d never finished, status %d\n",q,r.status); }
+    printf("finished in callback %d, hit again at once %d, other hits %d, unexplained stops %d\n",cbDone,rehits,other,brk); }
   else if(mode=="pause"){ hit(3000); std::thread([]{ Sleep(200); printf("%8.0f SetInterrupt\n",now()); K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); }).detach(); Res r=run(sym("ce!Long"),{I(800)},5000,6000); printf("%8.0f run returned status %d after %.0f ms (4 = break-in arrived)\n",now(),r.status,r.ms); go(); int n=0; double e=now()+1500; while(now()<e&&hit(1000)){++n;go();} printf("%8.0f %d hits after\n",now(),n); }
   else if(mode=="rewind"){ hit(3000); Res r=run(sym("ce!Never"),{},100,500); printf("%8.0f call status %d; rewinding the blocked thread\n",now(),r.status); if(!stoppedAtCap){ K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); waitEv(2000);} printf("%8.0f stopped, why %d\n",now(),why); Slot& s=slots[0]; ULONG id=0; O->GetThreadIdBySystemId(s.tid,&id); O->SetCurrentThreadId(id); DWORD t=s.tid; restoreCtx(s); go(); int n=0,same=0; double e=now()+2000; while(now()<e&&hit(1000)){ ++n; same+=hitTid==t; go(); } printf("%8.0f %d hits after, %d on the rewound thread (0 = it never came back)\n",now(),n,same); }
   if(why==9) return 3; K->SetInterrupt(DEBUG_INTERRUPT_ACTIVE); while(waitEv(2000)==S_OK&&why!=3){ if(why==2){Res r;finish(slots[lastSlot],r);} go(); }

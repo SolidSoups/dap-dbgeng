@@ -133,6 +133,33 @@ struct breakpoint_state
     std::uint64_t offset = 0;
 };
 
+// An argument of a function call in the target: an integer or pointer, or the bits
+// of a float or double.
+struct call_argument
+{
+    std::uint64_t bits = 0;
+    bool is_float = false;
+};
+
+enum class call_status
+{
+    returned,
+    threw,         // a C++ exception the function didn't catch
+    crashed,       // access violation, __debugbreak, ...: locks it held stay held
+    still_running, // over the time limit; left running
+    interrupted,   // a pause, breakpoint update or another thread's stop; left running
+    refused,       // not started, see error
+};
+
+struct call_result
+{
+    call_status status = call_status::refused;
+    std::uint64_t rax = 0;
+    std::uint64_t xmm0 = 0; // low half
+    std::string error;
+    int skipped_hits = 0; // breakpoint hits passed over during the call
+};
+
 // A running process as reported by the engine (locally or over a process server).
 struct process_info
 {
