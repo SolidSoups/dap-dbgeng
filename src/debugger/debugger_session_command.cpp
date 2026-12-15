@@ -77,6 +77,8 @@ void debugger_session::drain_late_hits_before_detach()
             const HRESULT hr = control_->WaitForEvent(DEBUG_WAIT_DEFAULT, 200);
             if (hr == S_FALSE)
             {
+                // Keep the engine's status in step with the running target (see wait_for_event).
+                (void)control_->SetExecutionStatus(DEBUG_STATUS_GO);
                 spdlog::info("detach drain: quiet for 200 ms after {} round(s); detaching", round);
                 return;
             }

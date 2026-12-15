@@ -55,6 +55,27 @@ std::uint64_t memory_hard_limit_bytes()
     return env_megabytes("DAPDBGENG_MEMORY_CAP_MB", 5120) * 1024 * 1024;
 }
 
+// A SetInterrupt now and then never becomes a break-in, and the target keeps
+// running: a breakpoint edit, pause or disconnect then waited forever (stress
+// test, 2026-12-15). Send it again. One break-in too many is harmless: it is
+// continued when nothing waits for a stop (util/stray_break.h).
+void debugger_session::resend_lost_interrupt()
+{
+    constexpr std::uint64_t kLostAfterMs = 500;
+    std::uint64_t sent = interrupt_sent_tick_.load();
+    const std::uint64_t now = ::GetTickCount64();
+    if (sent == 0 || now - sent < kLostAfterMs || !in_wait_for_event_.load() || is_kernel_)
+    {
+        return;
+    }
+    if (interrupt_sent_tick_.compare_exchange_strong(sent, now))
+    {
+        const HRESULT hr = control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);
+        spdlog::warn("no break-in {} ms after an interrupt; sent another ({:#x})", now - sent,
+                     static_cast<std::uint32_t>(hr));
+    }
+}
+
 void debugger_session::start_memory_guard()
 {
     (void)symbols_->AddSymbolOptions(SYMOPT_NO_UNQUALIFIED_LOADS);
@@ -65,6 +86,7 @@ void debugger_session::start_memory_guard()
         while (!memory_watchdog_stop_.load())
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            resend_lost_interrupt();
             const std::uint64_t used = private_bytes();
             if (used <= std::max(soft_limit, last_abort + (256ull << 20)))
             {

@@ -68,5 +68,7 @@ int main()
     auto loop = [](LPVOID p) -> DWORD { for (;;) { Work(*(Req*)p); Sleep(1); } };
     for (int i = 0; i < 3; ++i) CreateThread(nullptr, 0, loop, r, 0, nullptr);
     CreateThread(nullptr, 0, BreakWorker, nullptr, 0, nullptr);
+    // Progress: a target left stopped by the debugger stops printing.
+    CreateThread(nullptr, 0, [](LPVOID) -> DWORD { for (;;) { Sleep(100); printf("CALLS %ld\n", g_calls); fflush(stdout); } }, nullptr, 0, nullptr);
     for (;;) { Work(*r); Sleep(1); }
 }

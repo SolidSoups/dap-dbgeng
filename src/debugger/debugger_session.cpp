@@ -106,6 +106,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
 
     STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT bp) override
     {
+        owner_->last_event_swallowed_ = false;
         ULONG64 offset = 0;
         if (bp != nullptr && SUCCEEDED(bp->GetOffset(&offset)) && offset != 0)
         {
@@ -124,6 +125,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             return DEBUG_STATUS_NO_CHANGE;
         }
+        owner_->last_event_swallowed_ = false;
         // A first-chance C++ EH exception (0xE06D7363) stops only when the
         // 'cpp' filter is enabled; returning BREAK here would override the
         // engine's sxd disposition and stop on every locally caught throw.
@@ -149,6 +151,8 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         if (first_chance != 0 && exception->ExceptionCode == 0x80000003u && !owner_->is_kernel_ &&
             owner_->handle_stray_int3(exception->ExceptionAddress))
         {
+            owner_->last_event_swallowed_ = true;
+            owner_->swallowed_address_ = exception->ExceptionAddress;
             return DEBUG_STATUS_GO_HANDLED;
         }
         owner_->last_exception_ =
@@ -265,6 +269,27 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
     {
         if (flags == DEBUG_CES_EXECUTION_STATUS && argument == kStatusBreak)
         {
+            // The engine can stop on an int3 the Exception callback continued (an
+            // engine break-in while more interrupts are outstanding). Reporting
+            // nothing left the target stopped while the client thought it ran:
+            // wait_for_event resumes it. A step can't be resumed without losing
+            // it, so that one is shown as a stop.
+            if (owner_->last_event_swallowed_)
+            {
+                owner_->last_event_swallowed_ = false;
+                if (owner_->is_last_event_swallowed_int3())
+                {
+                    if (!owner_->stepping_)
+                    {
+                        owner_->stopped_on_swallowed_int3_ = true;
+                        return DEBUG_STATUS_NO_CHANGE;
+                    }
+                    if (owner_->on_exception_hit)
+                    {
+                        owner_->on_exception_hit(static_cast<int>(0x80000003u));
+                    }
+                }
+            }
             if (owner_->on_break_hit)
             {
                 owner_->on_break_hit();

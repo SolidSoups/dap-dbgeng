@@ -16,24 +16,28 @@ void debugger_session::continue_()
     // Resuming invalidates the captured exception; exceptionInfo must never
     // describe a previous stop.
     last_exception_.reset();
+    stepping_ = false;
     execute_debugger_command("g", "Could not continue execution");
 }
 
 void debugger_session::step_into()
 {
     last_exception_.reset();
+    stepping_ = true;
     execute_debugger_command("t", "Could not step into");
 }
 
 void debugger_session::step_over()
 {
     last_exception_.reset();
+    stepping_ = true;
     execute_debugger_command("p", "Could not step over");
 }
 
 void debugger_session::step_out()
 {
     last_exception_.reset();
+    stepping_ = true;
     execute_debugger_command("gu", "Could not step out");
 }
 
@@ -48,8 +52,10 @@ void debugger_session::interrupt()
     throw_if_disposed();
     // The one cross-thread-safe engine call: request an active interrupt (the
     // programmatic equivalent of Ctrl+Break). Works for user-mode and kernel.
+    interrupt_sent_tick_.store(::GetTickCount64()); // before the call: the break-in clears it
     check_hr(control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE), "Could not interrupt target");
-    interrupts_sent_.fetch_add(1);
+    const int sent = interrupts_sent_.fetch_add(1) + 1;
+    spdlog::info("interrupt {} sent, waiting for events: {}", sent, in_wait_for_event_.load());
 }
 
 bool debugger_session::handle_stray_int3(std::uint64_t address)
@@ -118,6 +124,10 @@ bool debugger_session::handle_stray_int3(std::uint64_t address)
     ULONG tid = 0;
     (void)system_objects_->GetCurrentThreadSystemId(&tid);
     const util::int3_kind kind = util::classify_int3(facts);
+    if (kind == util::int3_kind::engine_break_in)
+    {
+        interrupt_sent_tick_.store(0);
+    }
     const bool swallow = swallow_stray_int3s && util::should_swallow_int3(facts);
     spdlog::info("int3 {} tid {:#x} at {:#x} rip{:+d} byte {} live={} adapter_bp={} ret={} stop_wanted={} "
                  "interrupts_sent={} -> {}",
@@ -128,17 +138,61 @@ bool debugger_session::handle_stray_int3(std::uint64_t address)
     return swallow;
 }
 
+// The engine's filter for 0x80000003 ("bpe") breaks on every int3, also when the
+// Exception callback answers GO_HANDLED: a swallowed late hit or break-in left the
+// target stopped while the client was told nothing (measured 2026-12-15: 19 of 25
+// late hits; 0 of 60 with the filter off). The callback answers BREAK for every
+// int3 that must stop, so nothing else depends on the filter.
+void debugger_session::leave_int3_to_the_callback()
+{
+    if (!is_kernel_)
+    {
+        execute_debugger_command("sxd bpe", "Could not turn off the engine's int3 filter");
+    }
+}
+
+bool debugger_session::is_last_event_swallowed_int3()
+{
+    ULONG type = 0;
+    ULONG process = 0;
+    ULONG thread = 0;
+    DEBUG_LAST_EVENT_INFO_EXCEPTION info{};
+    ULONG used = 0;
+    return SUCCEEDED(control_->GetLastEventInformation(&type, &process, &thread, &info, sizeof(info), &used, nullptr, 0,
+                                                       nullptr)) &&
+           type == DEBUG_EVENT_EXCEPTION && info.ExceptionRecord.ExceptionCode == 0x80000003u &&
+           info.ExceptionRecord.ExceptionAddress == swallowed_address_;
+}
+
 void debugger_session::wait_for_event(std::uint32_t timeout)
 {
     throw_if_disposed();
-    in_wait_for_event_.store(true);
-    const HRESULT hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
-    in_wait_for_event_.store(false);
+    HRESULT hr = S_OK;
+    for (;;)
+    {
+        stopped_on_swallowed_int3_ = false;
+        in_wait_for_event_.store(true);
+        hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
+        in_wait_for_event_.store(false);
+        if (hr != S_OK || !stopped_on_swallowed_int3_)
+        {
+            break;
+        }
+        // An interrupt sent in this gap can get lost; the watchdog resends it.
+        spdlog::info("the engine stopped on an int3 that was continued; resuming");
+        check_hr(control_->SetExecutionStatus(DEBUG_STATUS_GO_HANDLED), "Could not resume after a stray int3");
+    }
     // Detach instead of kill when the adapter exits. Without this, an adapter
     // crash or forced kill takes the target process down with it. Fails
     // harmlessly before the first process exists; dbgeng owns its own debug
     // object, so kernel32's DebugSetProcessKillOnExit does not cover it.
     (void)client_->AddProcessOptions(DEBUG_PROCESS_DETACH_ON_EXIT);
     check_hr(hr, "WaitForEvent failed");
+    if (hr == S_FALSE)
+    {
+        // Timed out: the target still runs, but the engine's status is now BREAK
+        // and a SetInterrupt would never arrive (8 of 8 lost, 2026-12-15).
+        check_hr(control_->SetExecutionStatus(DEBUG_STATUS_GO), "Could not keep waiting after a timeout");
+    }
 }
 } // namespace dap_dbgeng::debugger

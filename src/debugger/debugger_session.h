@@ -263,6 +263,10 @@ class debugger_session
     std::thread memory_watchdog_;
     std::atomic<bool> memory_watchdog_stop_{false};
     std::atomic<bool> in_wait_for_event_{false};
+    // When the last interrupt() was sent (GetTickCount64), 0 once its break-in
+    // arrived. The watchdog thread resends one that got lost.
+    std::atomic<std::uint64_t> interrupt_sent_tick_{0};
+    void resend_lost_interrupt();
     void start_memory_guard();
     void stop_memory_guard();
     void release_stale_model_handles();
@@ -313,6 +317,18 @@ class debugger_session
     // Runs the target briefly before a detach so queued late hits are delivered
     // and continued (debugger_session_command.cpp).
     void drain_late_hits_before_detach();
+    // Turns the engine's own int3 filter off, so only the Exception callback
+    // decides whether an int3 stops (debugger_session_execution.cpp).
+    void leave_int3_to_the_callback();
+    // The last Breakpoint/Exception callback continued a stray int3.
+    bool last_event_swallowed_ = false;
+    std::uint64_t swallowed_address_ = 0;
+    // The engine stopped on it anyway; wait_for_event resumes.
+    bool stopped_on_swallowed_int3_ = false;
+    // The last resume was a step, not `g`.
+    bool stepping_ = false;
+    // True when the engine's last event is that int3, not a step that ended since.
+    bool is_last_event_swallowed_int3();
     // Set by the first engine break-in (the attach's), which always stops.
     bool first_break_in_seen_ = false;
 };

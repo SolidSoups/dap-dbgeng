@@ -86,6 +86,19 @@ def responding(pid):
     return bool(ok)
 
 
+FRAME_COUNTER = 0  # address of GFrameCounter in the editor, found at the first attach
+
+
+def frames(pid):
+    """GFrameCounter, read from outside: it stands still when a debugger holds the editor."""
+    h = ctypes.windll.kernel32.OpenProcess(0x0010, False, pid)
+    v = ctypes.c_uint64()
+    ok = h and ctypes.windll.kernel32.ReadProcessMemory(h, ctypes.c_void_p(FRAME_COUNTER), ctypes.byref(v), 8, None)
+    if h:
+        ctypes.windll.kernel32.CloseHandle(h)
+    return v.value if ok else None
+
+
 def editor_health(pid, label):
     ok, code = alive(pid)
     if not ok:
@@ -93,11 +106,13 @@ def editor_health(pid, label):
         return False
     for attempt in range(3):
         c0 = cpu_seconds(pid)
+        f0 = frames(pid) if FRAME_COUNTER else None
         time.sleep(1.0)
         c1 = cpu_seconds(pid)
         r = responding(pid)
-        log(f"  HEALTH {label}: alive, cpu {c1 - c0:.2f}s/s, window responding={r}")
-        if r is not False and c1 - c0 > 0.01:
+        moved = frames(pid) - f0 if f0 is not None else None
+        log(f"  HEALTH {label}: alive, cpu {c1 - c0:.2f}s/s, window responding={r}, frames/s {moved}")
+        if r is not False and c1 - c0 > 0.01 and moved != 0:
             return True
     log(f"  HEALTH {label}: editor FROZEN (not responding / no CPU)")
     return False
@@ -233,6 +248,11 @@ class Scenario:
         s = self.d.wait_event("stopped", 60, n)
         self.check(bool(s), f"attach stop ({a['_secs']:.1f}s)")
         self.tid = s["body"].get("threadId") if s else None
+        global FRAME_COUNTER
+        if s and not FRAME_COUNTER:
+            m = re.search(r"= ([0-9a-f]{8}`[0-9a-f]{8})", self.repl("? UnrealEditor_Core!GFrameCounter", 60))
+            FRAME_COUNTER = int(m.group(1).replace("`", ""), 16) if m else 0
+            self.check(FRAME_COUNTER, "found GFrameCounter")
 
     def set_bps(self, path, bps, label=""):
         r = self.req("setBreakpoints", {"source": {"path": path}, "breakpoints": bps}, 30)
@@ -289,7 +309,12 @@ class Scenario:
 
     def run_free(self, secs, label, expect_lines=None, prefix="LP"):
         n = self.d.mark()
-        time.sleep(secs)
+        f0 = frames(self.pid)
+        time.sleep(secs - 0.5)
+        f1 = frames(self.pid)
+        time.sleep(0.5)
+        f2 = frames(self.pid)
+        self.check(f0 is not None and f2 > f1 > f0, f"{label}: editor still running, frames {f0} -> {f1} -> {f2}")
         lines = self.d.lp_lines(n, prefix)
         stops = [e["body"].get("description") for e in self.d.evs(n, "stopped")]
         gone = self.d.proc.poll()
@@ -424,7 +449,7 @@ def sc_pause_while_logging(s):
 
 def sc_multithread_log(s):
     """A logpoint on a line many threads run (FWindowsPlatformProcess::SleepNoStats), with pause/continue and removal."""
-    got = s.set_bps(SLEEP, [{"line": L_SLEEP, "logMessage": "LPS tid={$TID} s={Seconds}"}])
+    got = s.set_bps(SLEEP, [{"line": L_SLEEP, "logMessage": "LPS s={Seconds}"}])
     s.cont()
     lines = s.run_free(8, "multi-thread logging", prefix="LPS")
     log(f"      distinct texts: {len(set(lines))}; first {lines[:2]}")

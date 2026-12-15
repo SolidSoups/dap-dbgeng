@@ -176,6 +176,7 @@ void debugger_session::launch(const std::string &executable_path, std::optional<
                                               resolved_working_dir.c_str(), nullptr, 0, DEBUG_ATTACH_DEFAULT),
              "Could not launch target");
     wait_for_event();
+    leave_int3_to_the_callback();
 }
 
 void debugger_session::launch_remote(const std::string &connection_string, const std::string &executable_path,
@@ -203,6 +204,7 @@ void debugger_session::launch_remote(const std::string &connection_string, const
                  initial_directory.empty() ? nullptr : initial_directory.c_str(), nullptr, 0, DEBUG_ATTACH_DEFAULT),
              fmt::format("Could not launch target on the process server '{}'", connection_string));
     wait_for_event();
+    leave_int3_to_the_callback();
 }
 
 void debugger_session::attach(int process_id)
@@ -233,6 +235,7 @@ void debugger_session::attach(int process_id)
             wait_for_event();
         }
     }
+    leave_int3_to_the_callback();
 }
 
 std::optional<std::uint32_t> debugger_session::try_find_process_id_by_executable_name(
