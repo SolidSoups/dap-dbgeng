@@ -12,6 +12,7 @@ src = src[:src.rindex("\nmain()")]
 ns = {"__name__": "ed", "__file__": os.path.abspath(__file__)}
 exec(compile(src, "edtest.py", "exec"), ns)
 s = ns["Scenario"]("stepprobe", int(pid))
+timer = ns["guard"](s, 150)  # run it with an outer timeout of 210 s or more
 try:
     s.attach()
     game = "UnrealEditor_DarkSwarm_Win64_DebugGame"
@@ -37,7 +38,7 @@ try:
                      (f"(({game}!ADS_CrawlerGroup*){R}.OuterSingleton->ClassDefaultObject)->GetNumCrawlersAlive()", 2),
                      (f"{V}OneVector", 2), (f"{V}OneVector.X > 0.5", 2), ("(int)TickType", 2), ("sizeof(TickType)", 2),
                      (f"{V}IsZero", 1), ("$TID", 2), ("NoSuchName", 2)]:
-        if time.time() - t0 > 100:
+        if time.time() - t0 > 60:
             print("out of time before", e)
             break
         out = []
@@ -51,7 +52,10 @@ try:
 except Exception as e:
     print("ERROR", repr(e), flush=True)
 finally:
+    timer.cancel()
+    timer = ns["guard"](s, 45)
     s.set_bps(ns["SLATE"], [])
     s.cont()
     s.teardown()
+    timer.cancel()
     print("health", ns["editor_health"](int(pid), "end"))

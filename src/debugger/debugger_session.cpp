@@ -236,6 +236,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         (void)image_name;
         (void)check_sum;
         (void)time_date_stamp;
+        owner_->note_modules_changed();
         return DEBUG_STATUS_NO_CHANGE;
     }
 
@@ -243,6 +244,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
     {
         (void)image_base_name;
         (void)base_offset;
+        owner_->note_modules_changed();
         return DEBUG_STATUS_NO_CHANGE;
     }
 

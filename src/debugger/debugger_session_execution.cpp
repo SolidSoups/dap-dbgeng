@@ -48,13 +48,49 @@ void debugger_session::enable_instruction_stepping()
     execute_debugger_command("l-t", "Could not enable instruction stepping");
 }
 
+namespace
+{
+constexpr std::int64_t kWaitSettleUs = 5000;
+
+std::int64_t now_us()
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+} // namespace
+
 void debugger_session::interrupt()
 {
     throw_if_disposed();
+    // dbgeng crashes now and then (a null read inside WaitForEvent, dbgeng.dll+0x6f37e)
+    // when SetInterrupt arrives while WaitForEvent is still starting up: about 1 in 5000
+    // breakpoint edits right after each other (2026-12-15). Let the wait settle first.
+    for (int i = 0; i < 50 && std::this_thread::get_id() != wait_thread_.load(); ++i)
+    {
+        const std::int64_t started = wait_started_us_.load();
+        if (started != 0 && now_us() - started >= kWaitSettleUs)
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     // The one cross-thread-safe engine call: request an active interrupt (the
     // programmatic equivalent of Ctrl+Break). Works for user-mode and kernel.
     interrupt_sent_tick_.store(::GetTickCount64()); // before the call: the break-in clears it
-    check_hr(control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE), "Could not interrupt target");
+    // E_UNEXPECTED now and then, in the moment the engine resumes the target or handles
+    // an event (1 in some 200 fast breakpoint edits, 2026-12-15).
+    HRESULT hr = control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);
+    for (int i = 0; hr == E_UNEXPECTED && i < 20; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        hr = control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);
+        spdlog::info("interrupt refused by the engine, tried again: {:#x}", static_cast<std::uint32_t>(hr));
+    }
+    if (FAILED(hr))
+    {
+        interrupt_sent_tick_.store(0);
+    }
+    check_hr(hr, "Could not interrupt target");
     const int sent = interrupts_sent_.fetch_add(1) + 1;
     spdlog::info("interrupt {} sent, waiting for events: {}", sent, in_wait_for_event_.load());
 }
@@ -174,7 +210,10 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
     {
         stopped_on_swallowed_int3_ = false;
         in_wait_for_event_.store(true);
+        wait_thread_.store(std::this_thread::get_id());
+        wait_started_us_.store(now_us());
         hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
+        wait_started_us_.store(0);
         in_wait_for_event_.store(false);
         if (hr != S_OK || !stopped_on_swallowed_int3_)
         {

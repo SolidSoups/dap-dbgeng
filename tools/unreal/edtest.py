@@ -659,10 +659,95 @@ def sc_calls_detach(s):
     time.sleep(1)
 
 
+def guard(s, seconds):
+    """A script killed from outside while the editor is stopped leaves it frozen (it happened 2026-12-15), so
+    every script ends itself first: detach, then exit. Give the outer timeout at least 60 s more than this."""
+    def expire():
+        log(f"  DEADLINE: {s.name} took over {seconds} s; detaching and ending the run")
+        try:
+            s.teardown()
+        finally:
+            os._exit(3)
+    timer = threading.Timer(seconds, expire)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def values_of(s, expression, secs=1.5):
+    """Runs {expression} at the game thread line: its distinct values, lines per second, time to the first line."""
+    s.set_bps(SLATE, [])
+    n, t = s.d.mark(), time.time()
+    s.set_bps(SLATE, [{"line": L_LOG, "logMessage": "LPN " + expression}])
+    s.d.wait_event("output", 40, n)
+    while not s.d.lp_lines(n, "LPN") and time.time() - t < 40:
+        time.sleep(0.01)
+    first = time.time() - t
+    m = len(s.d.lp_lines(n, "LPN"))
+    time.sleep(secs)
+    got = [l[4:].strip() for l in s.d.lp_lines(n, "LPN")]
+    log(f"      {expression}: {sorted(set(got))[:4]}, first after {first:.2f}s, {(len(got) - m) / secs:.0f} a second")
+    return set(got), (len(got) - m) / secs, first
+
+
+def cost_ms(s, expression, count=100):
+    """Milliseconds one {expression} takes, from a line with `count` of them: an editor in the background runs
+    at about 3 frames a second, so lines per second say nothing."""
+    spans = []
+    for text in ("", ("{" + expression + "}") * count):
+        s.set_bps(SLATE, [])
+        n = s.d.mark()
+        s.set_bps(SLATE, [{"line": L_BP2, "logMessage": "LPA"}, {"line": L_LOG, "logMessage": "LPN " + text}])
+        t = time.time()
+        times, seen = [], 0
+        while len(times) < 5 and time.time() - t < 25:
+            got = len(s.d.lp_lines(n, "LP"))
+            if got > seen:
+                times.append(time.time())
+                seen = got
+            time.sleep(0.002)
+        s.set_bps(SLATE, [])
+        evs = [json.loads(l) for l in open(s.d.trace.name, encoding="utf-8")][-400:]
+        outs = [(e["t"], e["msg"]["body"]["output"][:3]) for e in evs if e["msg"].get("event") == "output"]
+        spans.append(min((b[0] - a[0] for a, b in zip(outs, outs[1:]) if b[1] == "LPN"), default=0))
+    ms = (spans[1] - spans[0]) * 1000 / count
+    log(f"      {expression}: {ms:.2f} ms")
+    return ms
+
+
+def sc_names_cost(s):
+    """What one expression costs at every hit."""
+    s.cont()
+    for e in ("TickType", "this->CursorRadius", "IsTicking()", "GetCursorRadius()", "this->GetUserIndexForController(3)"):
+        s.check(0 <= cost_ms(s, e) < 10, f"{e} under 10 ms")
+    log(f"      a bare member: {cost_ms(s, 'CursorRadius', 3):.0f} ms")
+
+
+def sc_names(s):
+    """Calls by name on FSlateApplication: methods that read the object, checked against the field itself."""
+    s.cont()
+    for call, field in [("GetCursorRadius()", "this->CursorRadius"), ("this->GetDragTriggerDistance()", "this->DragTriggerDistance"),
+                        ("IsTicking()", "this->bIsTicking"), ("GetUserIndexForController(3)", None)]:
+        got, rate, first = values_of(s, "{" + call + "}" + (" = {" + field + "}" if field else " = 3"))
+        pairs = [g.split(" = ") for g in got]
+        same = pairs and all(len(p) == 2 and (p[0] == p[1] or abs(float(p[0]) - float(p[1])) < 1e-3) for p in pairs)
+        s.check(same, f"{call} equals {field or 3}: {got}")
+        s.check(first < 2, f"first hit after {first:.2f}s")
+    for e in ("{NoSuchName.IsValid()}", "{NoSuchFunction()}", "{GetCursorRadius(1)}", "{this->Nope()}"):
+        got, rate, first = values_of(s, e)
+        s.check(got and all("<error: " in g for g in got) and first < 2, f"{e} refused at once")
+    n = s.d.mark()
+    got, rate, first = values_of(s, "{NoSuchName}")
+    notes = [l for l in s.d.lp_lines(n, "Logpoint: ")]
+    s.check(got == {"<error: NoSuchName>"} and rate >= 1, f"unknown plain name: first after {first:.1f}s, then {rate:.0f} a second")
+    s.check(len(notes) == 1 and "NoSuchName" in notes[0], f"said so before: {notes}")
+    s.set_bps(SLATE, [])
+
+
 SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
                                           sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
                                           sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_mt_condition,
-                                          sc_calls, sc_calls_threads, sc_calls_left_running, sc_calls_detach]}
+                                          sc_names, sc_names_cost, sc_calls, sc_calls_threads, sc_calls_left_running, sc_calls_detach]}
 
 
 def main():
@@ -677,6 +762,7 @@ def main():
             break
         s = Scenario(name, pid)
         t = time.time()
+        timer = guard(s, 200)
         try:
             s.attach()
             if s.tid is not None:
@@ -689,6 +775,7 @@ def main():
                 s.teardown()
             except Exception as e:
                 s.check(False, f"teardown exception {e!r}")
+            timer.cancel()
         # The 2026-12-15 death came 1-2 s after detach: wait before judging.
         time.sleep(float(os.environ.get("EDTEST_POST_DETACH_S", "10")))
         ok = editor_health(pid, "after detach")

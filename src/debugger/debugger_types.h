@@ -133,6 +133,39 @@ struct breakpoint_state
     std::uint64_t offset = 0;
 };
 
+// A value of an expression with its type taken apart, for function calls.
+struct typed_value
+{
+    enum class kind_t
+    {
+        other,
+        boolean,
+        integer,
+        floating,
+        enumeration,
+        pointer,
+        record
+    };
+    kind_t kind = kind_t::other;
+    std::string type;         // C++ name; for a pointer, of what it points at
+    std::uint64_t module = 0; // base of the module that type comes from, if known
+    std::uint64_t address = 0; // 0: the value isn't in the target's memory
+    std::uint32_t size = 0;
+    bool is_signed = false;
+    bool points_at_record = false;
+    std::uint64_t bits = 0; // integers sign-extended; floating: a double
+};
+
+// What a logpoint expression with a call in it came to.
+struct call_text
+{
+    bool is_plain = false; // no C++ call after all: evaluate it as before
+    bool crashed = false;  // don't make this call again
+    bool permanent = false; // would fail the same way at every hit
+    int skipped_hits = 0;
+    std::string text;
+};
+
 // An argument of a function call in the target: an integer or pointer, or the bits
 // of a float or double.
 struct call_argument

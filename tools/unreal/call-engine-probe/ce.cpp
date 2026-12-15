@@ -64,7 +64,7 @@ int main(int argc,char** argv){ SetUnhandledExceptionFilter(Last);
     for(int i=0;i<512;++i) g_pat[i]=(unsigned char)(i*7+1);
     int sleepMs = argc>1?atoi(argv[1]):1;
     auto loop=[](LPVOID p)->DWORD{ for(;;){ InterlockedIncrement(&g_hot); if(!Check()){ ExitProcess(3);} Sleep((DWORD)(size_t)p);} };
-    for(int i=0;i<3;++i) CreateThread(0,0,loop,(void*)(size_t)sleepMs,0,0);
+    for(int i=0;i<(argc>2?atoi(argv[2]):3);++i) CreateThread(0,0,loop,(void*)(size_t)sleepMs,0,0);
     // holds each lock most of the time, so a call often finds it taken by a frozen thread
     CreateThread(0,0,[](LPVOID)->DWORD{ for(;;){ EnterCriticalSection(&g_cs); Sleep(15); LeaveCriticalSection(&g_cs); Sleep(2);} },0,0,0);
     CreateThread(0,0,[](LPVOID)->DWORD{ for(;;){ AcquireSRWLockExclusive(&g_srw); Sleep(15); ReleaseSRWLockExclusive(&g_srw); Sleep(2);} },0,0,0);

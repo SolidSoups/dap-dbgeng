@@ -10,6 +10,7 @@ add_library(dap-dbgeng-objects OBJECT
   dap/dap_server.cpp
   debugger/debugger_session.cpp
   debugger/debugger_session_breakpoints.cpp
+  debugger/debugger_session_call_expression.cpp
   debugger/debugger_session_calls.cpp
   debugger/debugger_session_command.cpp
   debugger/debugger_session_execution.cpp
@@ -20,6 +21,7 @@ add_library(dap-dbgeng-objects OBJECT
   debugger/debugger_session_symbols.cpp
   debugger/debugger_session_targets.cpp
   debugger/debugger_session_threads.cpp
+  debugger/pdb_symbols.cpp
   service/dap_server.cpp
   service/dap_server_session_events.cpp
   service/dap_server_attach.cpp
@@ -55,6 +57,8 @@ add_library(dap-dbgeng-objects OBJECT
   service/dap_server_write_memory.cpp
   transport/dap_trace_recorder.cpp
   transport/io_stream_server.cpp
+  util/call_expression.cpp
+  util/crash_log.cpp
   util/dap_argument_reader.cpp
   util/dap_message_inspector.cpp
   util/debugger_session_dap_factory.cpp
@@ -91,6 +95,15 @@ if(WIN32)
       dbgeng
       dbghelp
   )
+
+  # DIA reads the PDBs for function calls in logpoints. It comes with Visual
+  # Studio; its DLL is loaded from the adapter's own folder, never registered.
+  set(DIA_ROOT "$ENV{VSINSTALLDIR}/DIA SDK")
+  cmake_path(NORMAL_PATH DIA_ROOT)
+  if(NOT EXISTS "${DIA_ROOT}/include/dia2.h")
+    message(FATAL_ERROR "No DIA SDK at ${DIA_ROOT}. It comes with Visual Studio's C++ tools.")
+  endif()
+  target_include_directories(dap-dbgeng-objects SYSTEM PRIVATE "${DIA_ROOT}/include")
 endif()
 
 # The product executable: a thin entrypoint over the shared production code.
@@ -104,8 +117,16 @@ target_precompile_headers(dap-dbgeng
 )
 
 target_compile_options(dap-dbgeng PRIVATE /W4 /WX)
+# Turns the addresses of a [crash] line into function names.
+target_link_options(dap-dbgeng PRIVATE /MAP)
 
 target_link_libraries(dap-dbgeng
   PRIVATE
     dap-dbgeng-objects
 )
+
+if(WIN32)
+  add_custom_command(TARGET dap-dbgeng POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DIA_ROOT}/bin/amd64/msdia140.dll" $<TARGET_FILE_DIR:dap-dbgeng>
+    VERBATIM)
+endif()

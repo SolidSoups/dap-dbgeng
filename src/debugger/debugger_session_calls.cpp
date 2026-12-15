@@ -23,7 +23,7 @@ using steady = std::chrono::steady_clock;
 // Other threads stay frozen this long, then run: the function may need a lock one
 // of them holds.
 constexpr int kCallFreezeMs = 100;
-// Total time for a call, freeze included. Then it is left running.
+// Total time for the calls of one logpoint line, freeze included. Then the call is left running.
 constexpr int kCallLimitMs = 5000;
 // How often the wait looks at the clock and at a pause, edit or disconnect.
 constexpr int kCallSliceMs = 50;
@@ -149,6 +149,7 @@ struct debugger_session::call_state
     bool break_in_wanted = false;
     std::uint32_t crash_code = 0;
     int skipped_hits = 0;
+    std::optional<steady::time_point> line_limit; // set by this hit's first call
     bool surfaced = false; // this hit's silent stop became a stop the user sees
 
     ~call_state()
@@ -230,6 +231,7 @@ void debugger_session::begin_hit_evaluation()
     if (calls_ != nullptr)
     {
         calls_->surfaced = false;
+        calls_->line_limit.reset();
     }
 }
 
@@ -456,6 +458,17 @@ debugger_session::call_slot *debugger_session::prepare_call_slot(std::string &er
     return slot;
 }
 
+// Only a thread at one of our breakpoints is known to be in user code, outside
+// any system call and at an instruction the engine knows how to step off.
+bool debugger_session::is_at_hit() const
+{
+    ULONG64 rip = 0;
+    ULONG thread = 0;
+    return SUCCEEDED(registers_->GetInstructionOffset(&rip)) &&
+           SUCCEEDED(system_objects_->GetCurrentThreadSystemId(&thread)) && thread == hit_thread_ &&
+           rip == hit_address_ && rip != 0;
+}
+
 call_result debugger_session::call_function(const std::string &key, std::uint64_t address,
                                             const std::vector<call_argument> &arguments)
 {
@@ -479,15 +492,19 @@ call_result debugger_session::call_function(const std::string &key, std::uint64_
     {
         return refuse("more than 4 arguments");
     }
-    // Only a thread at one of our breakpoints is known to be in user code, outside
-    // any system call and at an instruction the engine knows how to step off.
-    ULONG64 rip = 0;
-    ULONG thread = 0;
-    if (FAILED(registers_->GetInstructionOffset(&rip)) || FAILED(system_objects_->GetCurrentThreadSystemId(&thread)) ||
-        thread != hit_thread_ || rip != hit_address_ || rip == 0)
+    if (!is_at_hit())
     {
         return refuse("the thread isn't stopped at a breakpoint");
     }
+    if (!c.line_limit)
+    {
+        c.line_limit = steady::now() + std::chrono::milliseconds(kCallLimitMs);
+    }
+    if (steady::now() >= *c.line_limit)
+    {
+        return refuse("no time left for this line");
+    }
+    const ULONG thread = hit_thread_;
     for (const auto &slot : c.slots)
     {
         if (slot->in_use && slot->thread == thread)
@@ -594,8 +611,8 @@ call_result debugger_session::run_call(call_slot &slot, const std::string &key, 
     c.break_in_wanted = false;
     stepping_ = false; // a step in progress ended at this hit
     const auto frozen_until = slot.started + std::chrono::milliseconds(kCallFreezeMs);
-    const auto limit = slot.started + std::chrono::milliseconds(kCallLimitMs);
-    c.look_at = frozen_until;
+    const auto limit = c.line_limit.value_or(slot.started + std::chrono::milliseconds(kCallLimitMs));
+    c.look_at = (std::min)(frozen_until, limit);
     frozen_threads frozen;
     // The engine's list: a Toolhelp snapshot walks every process and takes 35 ms.
     ULONG thread_count = 0;

@@ -306,6 +306,183 @@ std::string value_text_of(IModelObject *object)
     return {};
 }
 
+// A type without its typedefs.
+void final_type(com_ptr<IDebugHostType> &type)
+{
+    com_ptr<IDebugHostType2> named;
+    bool is_typedef = false;
+    if (type && SUCCEEDED(type->QueryInterface(IID_IDebugHostType2, reinterpret_cast<void **>(named.put()))) && named &&
+        SUCCEEDED(named->IsTypedef(&is_typedef)) && is_typedef)
+    {
+        com_ptr<IDebugHostType2> target;
+        if (SUCCEEDED(named->GetTypedefFinalBaseType(target.put())) && target)
+        {
+            *type.put() = target.detach();
+        }
+    }
+}
+
+// The name without "const ", and where the type was declared.
+void name_type(IDebugHostType *type, typed_value &out)
+{
+    bstr_holder name;
+    if (SUCCEEDED(type->GetName(&name.value)))
+    {
+        out.type = narrow(name.value);
+    }
+    for (const std::string prefix : {"const ", "volatile "})
+    {
+        if (out.type.rfind(prefix, 0) == 0)
+        {
+            out.type.erase(0, prefix.size());
+        }
+    }
+    com_ptr<IDebugHostModule> module;
+    Location base{};
+    if (SUCCEEDED(type->GetContainingModule(module.put())) && module && SUCCEEDED(module->GetBaseLocation(&base)))
+    {
+        out.module = base.Offset;
+    }
+}
+
+void read_intrinsic(IModelObject *object, typed_value &out)
+{
+    VARIANT value;
+    ::VariantInit(&value);
+    if (FAILED(object->GetIntrinsicValue(&value)))
+    {
+        return;
+    }
+    const auto integer = [&out](std::int64_t bits, std::uint32_t size, bool is_signed) {
+        out.kind = typed_value::kind_t::integer;
+        out.bits = static_cast<std::uint64_t>(bits);
+        out.size = size;
+        out.is_signed = is_signed;
+    };
+    const auto floating = [&out](double number, std::uint32_t size) {
+        out.kind = typed_value::kind_t::floating;
+        std::memcpy(&out.bits, &number, sizeof(number));
+        out.size = size;
+    };
+    switch (value.vt)
+    {
+    case VT_BOOL:
+        out.kind = typed_value::kind_t::boolean;
+        out.bits = value.boolVal != VARIANT_FALSE ? 1 : 0;
+        out.size = 1;
+        break;
+    case VT_I1:
+        integer(static_cast<signed char>(value.cVal), 1, true);
+        break;
+    case VT_UI1:
+        integer(value.bVal, 1, false);
+        break;
+    case VT_I2:
+        integer(value.iVal, 2, true);
+        break;
+    case VT_UI2:
+        integer(value.uiVal, 2, false);
+        break;
+    case VT_I4:
+    case VT_INT:
+        integer(value.lVal, 4, true);
+        break;
+    case VT_UI4:
+    case VT_UINT:
+        integer(value.ulVal, 4, false);
+        break;
+    case VT_I8:
+        integer(value.llVal, 8, true);
+        break;
+    case VT_UI8:
+        integer(static_cast<std::int64_t>(value.ullVal), 8, false);
+        break;
+    case VT_R4:
+        floating(value.fltVal, 4);
+        break;
+    case VT_R8:
+        floating(value.dblVal, 8);
+        break;
+    default:
+        break;
+    }
+    ::VariantClear(&value);
+}
+
+typed_value typed_value_of(IModelObject *object)
+{
+    typed_value out;
+    com_ptr<IDebugHostType> type;
+    if (FAILED(object->GetTypeInfo(type.put())) || !type)
+    {
+        read_intrinsic(object, out); // a literal, or a result without a type
+        return out;
+    }
+    final_type(type);
+    TypeKind kind = TypeUDT;
+    if (FAILED(type->GetTypeKind(&kind)))
+    {
+        return out;
+    }
+    out.address = address_of(object);
+    switch (kind)
+    {
+    case TypeUDT:
+    {
+        ULONG64 size = 0;
+        (void)type->GetSize(&size);
+        out.kind = typed_value::kind_t::record;
+        out.size = static_cast<std::uint32_t>(size);
+        name_type(type.get(), out);
+        break;
+    }
+    case TypePointer:
+    {
+        PointerKind pointer = PointerStandard;
+        (void)type->GetPointerKind(&pointer);
+        if (pointer == PointerReference || pointer == PointerRValueReference)
+        {
+            com_ptr<IModelObject> target;
+            if (FAILED(object->Dereference(target.put())) || !target || target.get() == object)
+            {
+                return out;
+            }
+            return typed_value_of(target.get());
+        }
+        const auto value = pointer_value_of(object);
+        com_ptr<IDebugHostType> pointee;
+        if (pointer != PointerStandard || !value || FAILED(type->GetBaseType(pointee.put())) || !pointee)
+        {
+            return out;
+        }
+        final_type(pointee);
+        TypeKind pointee_kind = TypeIntrinsic;
+        (void)pointee->GetTypeKind(&pointee_kind);
+        name_type(pointee.get(), out);
+        out.kind = typed_value::kind_t::pointer;
+        out.points_at_record = pointee_kind == TypeUDT;
+        out.bits = *value;
+        out.size = 8;
+        break;
+    }
+    case TypeEnum:
+        read_intrinsic(object, out);
+        if (out.kind == typed_value::kind_t::integer)
+        {
+            out.kind = typed_value::kind_t::enumeration;
+        }
+        name_type(type.get(), out);
+        break;
+    case TypeIntrinsic:
+        read_intrinsic(object, out);
+        name_type(type.get(), out);
+        break;
+    default:
+        break;
+    }
+    return out;
+}
+
 bool has_iterable(IModelObject *object)
 {
     com_ptr<IUnknown> concept_unknown;
@@ -627,6 +804,58 @@ bool debugger_session::model_available()
 
 model_value debugger_session::evaluate_model(std::uint32_t frame_number, const std::string &expression)
 {
+    com_ptr<IModelObject> result;
+    evaluate_object(frame_number, expression, result.put());
+    return model_->make_value(expression, result.get());
+}
+
+typed_value debugger_session::evaluate_typed(const std::string &expression)
+{
+    com_ptr<IModelObject> result;
+    evaluate_object(0, expression, result.put());
+    return typed_value_of(result.get());
+}
+
+// Whether `object.name` is a method of the data model, like Count on an array.
+bool debugger_session::has_model_method(const std::string &object, const std::string &name)
+{
+    com_ptr<IModelObject> result;
+    com_ptr<IModelObject> method;
+    evaluate_object(0, object, result.put());
+    return SUCCEEDED(result->GetKeyValue(widen(name).c_str(), method.put(), nullptr)) && method &&
+           kind_of(method.get()) == ObjectMethod;
+}
+
+// What a logpoint prints for an object of `type` at an address, natvis included.
+// Empty if it can't be told.
+std::string debugger_session::object_text(std::uint64_t module, const std::string &type, std::uint64_t address)
+{
+    model_state *model = ensure_model();
+    com_ptr<IDebugHostSymbols> symbols;
+    com_ptr<IDebugHostContext> context;
+    com_ptr<IDebugHostModule> owner;
+    com_ptr<IDebugHostType> found;
+    com_ptr<IModelObject> object;
+    Location at{};
+    at.Offset = module;
+    if (model == nullptr ||
+        FAILED(model->host->QueryInterface(IID_IDebugHostSymbols, reinterpret_cast<void **>(symbols.put()))) ||
+        FAILED(model->host->GetCurrentContext(context.put())) ||
+        FAILED(symbols->FindModuleByLocation(context.get(), at, owner.put())) || !owner ||
+        FAILED(owner->FindTypeByName(widen(type).c_str(), found.put())) || !found)
+    {
+        return {};
+    }
+    at.Offset = address;
+    if (FAILED(model->manager->CreateTypedObject(context.get(), at, found.get(), object.put())) || !object)
+    {
+        return {};
+    }
+    return value_text_of(object.get());
+}
+
+void debugger_session::evaluate_object(std::uint32_t frame_number, const std::string &expression, IModelObject **out)
+{
     throw_if_disposed();
     model_state *model = ensure_model();
     if (model == nullptr)
@@ -672,7 +901,7 @@ model_value debugger_session::evaluate_model(std::uint32_t frame_number, const s
         const std::string message = result ? value_text_of(result.get()) : std::string{};
         throw std::runtime_error(message.empty() ? fmt::format("Could not evaluate '{}'.", expression) : message);
     }
-    return model->make_value(expression, result.get());
+    *out = result.detach();
 }
 
 std::vector<model_value> debugger_session::get_model_locals(std::uint32_t frame_number)
