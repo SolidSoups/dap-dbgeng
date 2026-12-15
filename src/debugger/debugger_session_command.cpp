@@ -2,6 +2,11 @@
 
 #include "debugger/debugger_session_internal.h"
 
+#include <spdlog/spdlog.h>
+
+#include <chrono>
+
+
 namespace dap_dbgeng::debugger
 {
 // ---------------------------------------------------------------------------
@@ -34,6 +39,10 @@ void debugger_session::detach_all_processes()
     catch (...)
     {
     }
+    if (!is_kernel_ && !adapter_breakpoint_addresses_.empty())
+    {
+        drain_late_hits_before_detach();
+    }
     terminate_debuggee_on_dispose_ = false;
     try
     {
@@ -43,6 +52,49 @@ void debugger_session::detach_all_processes()
     {
         terminate_debuggee_on_dispose_ = true;
         throw;
+    }
+}
+
+// A thread that executed one of our int3s just before `bc *` has its exception
+// queued in the kernel. Detaching completes a queued event with no debugger:
+// an int3 is then unhandled and the target dies (the editor's exit code 3,
+// 2026-12-15). So before detaching, run the target until it has been quiet for
+// 200 ms (capped at 2 s): queued late hits are continued as handled by the
+// Exception callback, and anything that still stops it during the drain (the
+// disconnect's own break-in, a real int3 from the user's code) is logged and
+// continued too. Detaching at such a stop killed target_i3 in 3 of 6 runs; the
+// user asked to detach, and the target surviving wins. Then detach from the
+// running target (alive in every measured run).
+void debugger_session::drain_late_hits_before_detach()
+{
+    const auto start = std::chrono::steady_clock::now();
+    try
+    {
+        for (int round = 1;; ++round)
+        {
+            last_exception_.reset();
+            execute_debugger_command("g", "Could not resume for the detach drain");
+            const HRESULT hr = control_->WaitForEvent(DEBUG_WAIT_DEFAULT, 200);
+            if (hr == S_FALSE)
+            {
+                spdlog::info("detach drain: quiet for 200 ms after {} round(s); detaching", round);
+                return;
+            }
+            const auto last = last_exception_;
+            spdlog::info("detach drain: round {} stopped by {} (WaitForEvent {:#x}); continuing it", round,
+                         last ? fmt::format("exception {:#x} at {:#x}", last->code, last->address)
+                              : std::string("a break"),
+                         static_cast<std::uint32_t>(hr));
+            if (FAILED(hr) || std::chrono::steady_clock::now() - start > std::chrono::seconds(2))
+            {
+                spdlog::info("detach drain: gave up after {} round(s); detaching anyway", round);
+                return;
+            }
+        }
+    }
+    catch (...)
+    {
+        spdlog::info("detach drain: failed; detaching anyway");
     }
 }
 

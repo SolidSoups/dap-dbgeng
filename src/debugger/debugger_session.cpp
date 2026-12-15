@@ -106,7 +106,11 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
 
     STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT bp) override
     {
-        (void)bp;
+        ULONG64 offset = 0;
+        if (bp != nullptr && SUCCEEDED(bp->GetOffset(&offset)) && offset != 0)
+        {
+            owner_->adapter_breakpoint_addresses_.insert(offset);
+        }
         if (owner_->on_breakpoint_hit)
         {
             owner_->on_breakpoint_hit(owner_->get_last_breakpoint_id());
@@ -139,6 +143,14 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         // Remember the event so an exceptionInfo request can describe the
         // stop. Set on the dispatcher thread (inside WaitForEvent), read
         // there too via dispatcher-marshaled calls; resuming clears it.
+        // A break instruction that isn't a live breakpoint: a late hit on a
+        // removed adapter breakpoint, an extra engine break-in, or the user's own
+        // int3. Only the first two may be continued (util/stray_break.h).
+        if (first_chance != 0 && exception->ExceptionCode == 0x80000003u && !owner_->is_kernel_ &&
+            owner_->handle_stray_int3(exception->ExceptionAddress))
+        {
+            return DEBUG_STATUS_GO_HANDLED;
+        }
         owner_->last_exception_ =
             last_exception_info{exception->ExceptionCode, exception->ExceptionAddress, first_chance != 0};
         if (owner_->on_exception_hit)

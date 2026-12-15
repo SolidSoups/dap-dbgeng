@@ -501,6 +501,7 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
     };
 
     session.on_exception_hit = [this, self](int exception_code) {
+        stop_wanted_.store(false); // whatever was waiting for a stop has one now
         if (try_auto_continue_kernel_initial_break(*self))
         {
             return;
@@ -526,6 +527,13 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
         }
     };
 
+    // An engine break-in is a real stop only while a pause, update or
+    // disconnect waits for one; otherwise it's an extra (util/stray_break.h).
+    session.is_stop_wanted = [this]() { return stop_wanted_.load(); };
+    // Late hits on removed breakpoints and unwanted engine break-ins are
+    // continued as handled; a user's int3 always stops (util/stray_break.h).
+    session.swallow_stray_int3s = true;
+
     session.on_break_hit = [this]() {
         if (skip_next_break_hit_event_.load())
         {
@@ -549,6 +557,7 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
 
 void dap_server::report_break_stop()
 {
+    stop_wanted_.store(false);
     is_execution_running_.store(false);
     session_stop_or_exit_observed_.store(true);
 
@@ -1026,6 +1035,7 @@ void dap_server::request_interrupt(debugger::debugger_session &session)
             return;
         }
     }
+    stop_wanted_.store(true);
     session.interrupt();
 }
 

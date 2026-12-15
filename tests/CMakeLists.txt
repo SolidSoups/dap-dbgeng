@@ -14,6 +14,7 @@ add_executable(dap-dbgeng-tests
   util/base64_tests.cpp
   util/dap_argument_reader_tests.cpp
   util/debugger_session_dap_factory_tests.cpp
+  util/stray_break_tests.cpp
 )
 
 target_precompile_headers(dap-dbgeng-tests

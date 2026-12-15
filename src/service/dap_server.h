@@ -383,6 +383,9 @@ class dap_server : public protocol::dap_service
     // Engine id of a conditional/hit-count/logpoint hit still to be decided
     // (-1: none). Set in the Breakpoint callback, taken by the wait loop.
     std::atomic<int> pending_hit_id_{-1};
+    // True from a SetInterrupt until a stop is reported: an engine break-in that
+    // arrives while this is false is an extra one (util/stray_break.h).
+    std::atomic<bool> stop_wanted_{false};
     // A logpoint's silent stop runs from its Breakpoint callback until the wait
     // loop resumes. SetInterrupt during that window is lost (nothing runs to be
     // interrupted), and a pause or breakpoint update waiting for the break hung

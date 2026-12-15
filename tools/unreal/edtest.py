@@ -590,6 +590,8 @@ def main():
                 s.teardown()
             except Exception as e:
                 s.check(False, f"teardown exception {e!r}")
+        # The 2026-12-15 death came 1-2 s after detach: wait before judging.
+        time.sleep(float(os.environ.get("EDTEST_POST_DETACH_S", "10")))
         ok = editor_health(pid, "after detach")
         if not ok:
             s.problems.append("editor died or froze")

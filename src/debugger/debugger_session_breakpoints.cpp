@@ -277,6 +277,7 @@ std::vector<source_breakpoint_result> debugger_session::set_command_breakpoints(
     throw_if_disposed();
 
     // Replace-all semantics: clear this kind's previous set first.
+    remember_breakpoint_addresses();
     for (int id : tracked_ids)
     {
         execute_command_with_output(fmt::format("bc {}", id), /*suppress_output_events=*/true);
@@ -418,6 +419,10 @@ std::vector<breakpoint_state> debugger_session::get_breakpoint_states()
         breakpoint_state state;
         state.id = static_cast<int>(id);
         state.resolved = (flags & kDebugBreakpointDeferred) == 0;
+        if (state.resolved && offset != 0)
+        {
+            adapter_breakpoint_addresses_.insert(offset);
+        }
         state.offset = offset;
         result.push_back(state);
     }
@@ -435,9 +440,15 @@ std::vector<int> debugger_session::get_configured_breakpoint_ids()
     return ids;
 }
 
+void debugger_session::remember_breakpoint_addresses()
+{
+    (void)get_breakpoint_states(); // records every resolved offset
+}
+
 void debugger_session::clear_all_breakpoints()
 {
     throw_if_disposed();
+    remember_breakpoint_addresses();
     execute_command_with_output("bc *", /*suppress_output_events=*/true);
 }
 
@@ -451,6 +462,7 @@ void debugger_session::clear_source_breakpoints(const std::string &normalized_pa
     }
     const std::vector<int> ids = it->second;
     source_breakpoint_ids_by_path_.erase(it);
+    remember_breakpoint_addresses();
     for (int id : ids)
     {
         execute_command_with_output(fmt::format("bc {}", id), /*suppress_output_events=*/true);

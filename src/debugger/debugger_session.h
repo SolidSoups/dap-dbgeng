@@ -1,6 +1,7 @@
 #pragma once
 
 #include "debugger/debugger_types.h"
+#include <set>
 
 namespace dap_dbgeng::debugger
 {
@@ -37,6 +38,12 @@ class debugger_session
     std::function<void()> on_thread_started;
     std::function<void()> on_thread_exited;
     std::function<void(const std::string &)> on_output_received;
+    // True while a pause or breakpoint update waits for the target to stop.
+    // Asked from the Exception callback for an engine break-in (util/stray_break.h).
+    std::function<bool()> is_stop_wanted;
+    // Off: stray int3s (late hits, extra engine break-ins) are only classified
+    // and logged. On: they are continued as handled (util::should_swallow_int3).
+    bool swallow_stray_int3s = false;
 
     // Process server (dbgsrv) -------------------------------------------------
     void connect_process_server(const std::string &connection_string);
@@ -289,5 +296,24 @@ class debugger_session
     // Mirrors the sxe/sxd e06d7363 filter so the exception callback lets
     // first-chance C++ exceptions run when the filter is off.
     bool cpp_first_chance_break_ = false;
+
+    // Every code address the adapter had a breakpoint at during this session,
+    // recorded whenever breakpoints are listed, hit, or about to be cleared.
+    // A 0x80000003 at one of them that is no longer a live breakpoint is a late
+    // hit (util/stray_break.h). Dispatcher thread only.
+    std::set<std::uint64_t> adapter_breakpoint_addresses_;
+    std::uint64_t dbg_break_point_offset_ = 0;
+    // Number of SetInterrupt calls made; logged with each classified int3.
+    std::atomic<int> interrupts_sent_{0};
+    // Records the addresses of all live breakpoints (before a `bc`).
+    void remember_breakpoint_addresses();
+    // Classifies (and logs) a first-chance 0x80000003; returns true to continue
+    // it as handled. Called from the Exception callback.
+    bool handle_stray_int3(std::uint64_t address);
+    // Runs the target briefly before a detach so queued late hits are delivered
+    // and continued (debugger_session_command.cpp).
+    void drain_late_hits_before_detach();
+    // Set by the first engine break-in (the attach's), which always stops.
+    bool first_break_in_seen_ = false;
 };
 } // namespace dap_dbgeng::debugger
