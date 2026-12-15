@@ -67,6 +67,8 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `call-engine-probe/calltest.py [scenario ...]` | function calls from logpoints on its own `ce.exe` (`build.cmd` first); needs no editor |
 | `call-engine-probe/names.py [scenario ...]` | calls by name and their results on `names.exe` (`build.cmd` first); `baseline OLD_ADAPTER` compares expressions without a call with an older build |
 | `human/human.py [edits] [bursts]` | breakpoint edits at a person's pace on `human.exe` (`build.cmd` first): run it on every change to the wait loop or breakpoints. `CALLS=1` puts a call in each logpoint |
+| `steps/steps.py <step> <kind> <where>` | how many steps are lost to hits that don't stop, through the adapter (`build.cmd` first) |
+| `steps/stepprobe.sh <mode> <step> <where> <steps> <threads> <period> <work>` | the same straight on dbgeng, with three ways to finish the step; no adapter involved |
 | `gamecode.py` | calls on the DarkSwarm project's own code; starts and closes its own editor |
 | `crash_names.py`, `dump_where.py <dmp>` | function names for the `[crash]` lines of an adapter that crashed; the crash address of its dump |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |
