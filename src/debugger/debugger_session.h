@@ -1,6 +1,7 @@
 #pragma once
 
 #include "debugger/debugger_types.h"
+#include "util/step_plan.h"
 #include <set>
 
 struct IModelObject;
@@ -84,6 +85,15 @@ class debugger_session
 
     // Execution ---------------------------------------------------------------
     void continue_();
+    // Resumes after a stop the user doesn't see and keeps a pending step alive (debugger_session_step.cpp). Returns
+    // true when that step is complete: the target stays stopped and the caller reports it.
+    bool resume_silently(bool breakpoints_changed = false);
+    // The user sees a stop: a pending step is over.
+    void end_step();
+    bool is_step_pending() const
+    {
+        return step_.has_value();
+    }
     void step_into();
     void step_over();
     void step_out();
@@ -307,6 +317,68 @@ class debugger_session
     void discard_output_capture();
     void handle_output_received(const std::string &text);
 
+    // A step the user asked for, until it ends (debugger_session_step.cpp).
+    struct pending_step
+    {
+        util::step_kind kind = util::step_kind::over;
+        const char *command = "p";
+        ULONG thread = 0;
+        ULONG engine_thread = 0;
+        std::uint64_t frame = 0; // which frame it started in, by its caller's stack pointer
+        std::uint64_t return_address = 0;
+        std::uint64_t address = 0;
+        std::uint64_t stack = 0;
+        std::pair<std::string, std::uint32_t> line;
+        bool by_instruction = false;
+        bool engine_steps = false;  // the engine's own step is under way; a break loses it
+        bool call_returned = false; // a logpoint's function call that was left running came back on its thread
+        // Where it is picked up after a break:
+        std::uint64_t pickup = 0;
+        std::uint64_t least_stack = 0; // a lower stack pointer there is an inner level of a recursion
+        bool done_there = false;       // else the step is issued again there
+        bool on_user_breakpoint = false;
+        // The thread may not have run its first instruction yet. The engine can then report the breakpoint it starts
+        // from once more, which is no new hit: the registers are the same. Seen up to three times in one step; the
+        // limit is for a one-line loop that comes back to its own breakpoint with the same registers.
+        bool unmoved = true;
+        int start_repeats_left = 8;
+        std::vector<std::uint64_t> registers;
+    };
+    enum class step_stop
+    {
+        none,
+        picked_up,
+        at_start,
+    };
+    enum class pickup_result
+    {
+        finished,
+        repeated,
+        waiting,
+    };
+    std::optional<pending_step> step_;
+    step_stop step_stop_ = step_stop::none; // the last break was the step's own business
+    bool step_end_wanted_ = false;
+    void begin_step(util::step_kind kind);
+    void lose_step(const char *why);
+    void repeat_step();
+    bool finish_or_repeat_step();
+    pickup_result plan_pickup(std::uint32_t event_thread);
+    void remove_step_breakpoint();
+    std::optional<unsigned long> handle_breakpoint_for_step(std::uint32_t breakpoint_id, std::uint64_t address);
+    unsigned long continue_swallowed_int3() const;
+    unsigned long pass_exception_on(const EXCEPTION_RECORD64 &exception, unsigned long answer);
+    bool is_user_breakpoint_at(std::uint64_t address) const;
+    std::optional<std::uint64_t> true_instruction_at(std::uint64_t address) const;
+    std::uint64_t follow_jumps(std::uint64_t address) const;
+    std::vector<DEBUG_STACK_FRAME> walk_stack(std::uint64_t instruction, std::uint32_t most) const;
+    std::pair<std::string, std::uint32_t> line_at(std::uint64_t address) const;
+    std::uint64_t instruction_pointer() const;
+    std::vector<std::uint64_t> general_registers() const;
+    std::uint64_t stack_pointer() const;
+    bool is_call_left_on(std::uint32_t thread) const;
+    bool is_call_active() const;
+
     // The engine handle (QI'd into every IDebugXxx interface we need).
     HMODULE dbgeng_module_ = nullptr;
     // The engine's own dbghelp, loaded ahead of it so the engine does not bind
@@ -394,12 +466,13 @@ class debugger_session
     // The last Breakpoint/Exception callback continued a stray int3.
     bool last_event_swallowed_ = false;
     std::uint64_t swallowed_address_ = 0;
+    std::uint32_t swallowed_code_ = 0;
     // The engine stopped on it anyway; wait_for_event resumes.
     bool stopped_on_swallowed_int3_ = false;
     // The last resume was a step, not `g`.
     bool stepping_ = false;
     // True when the engine's last event is that int3, not a step that ended since.
-    bool is_last_event_swallowed_int3();
+    bool is_last_event_swallowed();
     // Set by the first engine break-in (the attach's), which always stops.
     bool first_break_in_seen_ = false;
 };

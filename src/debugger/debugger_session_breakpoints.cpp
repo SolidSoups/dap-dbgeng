@@ -449,6 +449,7 @@ void debugger_session::clear_all_breakpoints()
 {
     throw_if_disposed();
     remember_breakpoint_addresses();
+    end_step();
     execute_command_with_output("bc *", /*suppress_output_events=*/true);
 }
 

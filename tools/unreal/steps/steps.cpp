@@ -1,8 +1,12 @@
 // Target for steps.py: one thread walks through calls that can be stepped, others hit a line of their own.
-// usage: steps.exe <noise threads> <noise period ms> <ms inside Deep>
+// usage: steps.exe <noise threads> <noise period ms> <ms inside Deep> [extra]
+// extra: walk = two more threads run the stepped code (with a negative Count), trap = a thread hits __debugbreak every
+// 300 ms, crash = one reads a null pointer and recovers, events = one names itself, throws, writes debug output and
+// starts a thread every period, as Unreal does, output = one writes debug output without a pause.
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 volatile long g_noise = 0; // hits of the noise line
 volatile long g_deep = 0;  // hits of the deep line
@@ -11,6 +15,13 @@ int g_work = 10;
 
 __declspec(noinline) int Twice(int x)
 {
+    return x * 2;
+}
+
+// Takes longer than a logpoint's call holds the other threads (100 ms).
+__declspec(noinline) int Slow(int x)
+{
+    Sleep(150);
     return x * 2;
 }
 
@@ -29,7 +40,7 @@ __declspec(noinline) int Deep(int Count)
     return Local;
 }
 
-__declspec(noinline) int Inner(int Count)
+__declspec(noinline) int Inner(int Count) // ENTRY LINE
 {
     int Sum = Count * 2; // INNER LINE
     Sum += Deep(Count);  // INNER CALL
@@ -57,6 +68,112 @@ __declspec(noinline) int Walk(int Count)
     return Sum;
 }
 
+static void Walked(int i)
+{
+    // Inner: 2i + i + 1. Recurse(3): 3 + 2 + 1 + 0 + Deep(0) + 4 = 11.
+    if (Walk(i) != i + 3 * i + 1 + 1 + 11)
+    {
+        printf("CORRUPT\n");
+        fflush(stdout);
+        ExitProcess(3);
+    }
+}
+
+static DWORD WINAPI WalkThread(void *)
+{
+    for (int i = 1;; ++i)
+    {
+        Walked(-i);
+        Sleep(5);
+    }
+}
+
+static DWORD WINAPI TrapThread(void *)
+{
+    for (;;)
+    {
+        Sleep(300);
+        if (IsDebuggerPresent())
+            __debugbreak(); // TRAP LINE
+    }
+}
+
+static DWORD WINAPI CrashThread(void *)
+{
+    for (;;)
+    {
+        Sleep(300);
+        __try
+        {
+            *static_cast<volatile int *>(nullptr) = 1; // CRASH LINE
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+    }
+    return 0;
+}
+
+static DWORD WINAPI Nothing(void *)
+{
+    return 0;
+}
+
+static void NameThread()
+{
+    const struct
+    {
+        DWORD type;
+        const char *name;
+        DWORD thread, flags;
+    } info = {0x1000, "noise", static_cast<DWORD>(-1), 0};
+    __try
+    {
+        RaiseException(0x406D1388, 0, sizeof(info) / sizeof(ULONG_PTR), reinterpret_cast<const ULONG_PTR *>(&info));
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+}
+
+static DWORD WINAPI EventThread(void *)
+{
+    for (int i = 0;; ++i)
+    {
+        Sleep(g_period);
+        InterlockedIncrement(&g_noise);
+        switch (i % 4)
+        {
+        case 0:
+            NameThread();
+            break;
+        case 1:
+            try
+            {
+                throw i;
+            }
+            catch (int)
+            {
+            }
+            break;
+        case 2:
+            OutputDebugStringA("noise\n");
+            break;
+        case 3:
+            CloseHandle(CreateThread(nullptr, 0, Nothing, nullptr, 0, nullptr));
+            break;
+        }
+    }
+}
+
+static DWORD WINAPI OutputThread(void *)
+{
+    for (;;)
+    {
+        OutputDebugStringA("noise\n");
+    }
+}
+
 static DWORD WINAPI NoiseThread(void *)
 {
     for (int i = 0;; ++i)
@@ -80,15 +197,20 @@ int main(int argc, char **argv)
     {
         CreateThread(nullptr, 0, NoiseThread, nullptr, 0, nullptr);
     }
+    const char *extra = argc > 4 ? argv[4] : "";
+    LPTHREAD_START_ROUTINE more = !strcmp(extra, "walk")     ? WalkThread
+                                  : !strcmp(extra, "trap")   ? TrapThread
+                                  : !strcmp(extra, "crash")  ? CrashThread
+                                  : !strcmp(extra, "events") ? EventThread
+                                  : !strcmp(extra, "output") ? OutputThread
+                                                             : nullptr;
+    for (int i = 0; more && i < (more == WalkThread ? 2 : 1); ++i)
+    {
+        CreateThread(nullptr, 0, more, nullptr, 0, nullptr);
+    }
     for (int i = 0;; ++i)
     {
-        // Inner: 2i + i + 1. Recurse(3): 3 + 2 + 1 + 0 + Deep(0) + 4 = 11.
-        if (Walk(i) != i + 3 * i + 1 + 1 + 11)
-        {
-            printf("CORRUPT\n");
-            fflush(stdout);
-            ExitProcess(3);
-        }
+        Walked(i);
         if (i % 20 == 0)
         {
             printf("%d\n", i);

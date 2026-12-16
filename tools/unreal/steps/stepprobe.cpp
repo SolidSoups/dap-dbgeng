@@ -148,6 +148,7 @@ static long read_long(const char *name)
 }
 
 static void note_cycles(bool repeated);
+static void study();
 
 // Waits for one stop; what it was is in hit[].
 static bool wait(ULONG timeout = 5000)
@@ -162,6 +163,8 @@ static bool wait(ULONG timeout = 5000)
     if (note_cycles_wanted)
         note_cycles(repeated_now);
     note_cycles_wanted = false;
+    if (getenv("STUDY"))
+        study();
     return true;
 }
 
@@ -209,6 +212,61 @@ static void note_cycles(bool repeated)
             least_real = used;
     }
     cycles[id] = now;
+}
+
+// What tells a hit that is reported twice from a real one. A hit counts as repeated here when the thread has the very
+// registers of its last hit: in steps.exe every real hit has another Count in them.
+struct last_hit
+{
+    ULONG64 address, stack;
+    std::string registers;
+    bool standing = false; // at the last stop the thread was still on the breakpoint it had reported
+};
+static std::map<ULONG, last_hit> hits_of;
+static ULONG last_event_thread = DEBUG_ANY_ID;
+static std::map<std::string, int> tally;
+
+static std::string all_registers()
+{
+    std::string all;
+    for (const char *name : {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip"})
+    {
+        ULONG index = 0;
+        DEBUG_VALUE v = {};
+        registers->GetIndexByName(name, &index);
+        registers->GetValue(index, &v);
+        all += std::to_string(v.I64) + " ";
+    }
+    return all;
+}
+
+static void study()
+{
+    const ULONG event = current();
+    if (hit[START] || hit[SILENT])
+    {
+        const std::string now = all_registers();
+        const auto found = hits_of.find(event);
+        if (found != hits_of.end() && found->second.address == rip())
+        {
+            bool others = false;
+            for (const auto &[id, h] : hits_of)
+                others = others || (id != event && h.standing);
+            std::string key = found->second.registers == now ? "REPEAT" : "real  ";
+            key += found->second.standing ? " stood on it" : " had left it";
+            key += last_event_thread == event ? ", own event before" : ", other's event before";
+            key += others ? ", another stood" : ", no other stood";
+            tally[key]++;
+        }
+        hits_of[event] = {rip(), rsp(), now, false};
+    }
+    for (auto &[id, h] : hits_of)
+    {
+        objects->SetCurrentThreadId(id);
+        h.standing = rip() == h.address && rsp() == h.stack;
+    }
+    objects->SetCurrentThreadId(event);
+    last_event_thread = event;
 }
 
 struct step
@@ -524,6 +582,8 @@ int main(int argc, char **argv)
         printf("  %s: %d", name.c_str(), count);
     printf("  | hits %ld, program ran the line %ld times, replans %ld, anchors %ld, other level %ld, double starts %ld, stray int3 %ld, queued int3 %ld, same hit twice %ld (most cycles %llu, least of a real hit %llu; same registers: %ld of the repeats, %ld of the others), slowest %.0f ms\n",
            silent_hits, counted, replans, anchors, wrong_frame, doubles, stray, queued, repeats, most_repeat, least_real, same_registers[1], same_registers[0], slowest);
+    for (const auto &[key, count] : tally)
+        printf("      %-70s %d\n", key.c_str(), count);
     for (int i = 0; i < 20; ++i) // as the adapter: let queued hits out before the detach
     {
         run("g");

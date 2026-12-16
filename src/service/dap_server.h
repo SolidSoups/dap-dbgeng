@@ -222,6 +222,7 @@ class dap_server : public protocol::dap_service
                                    std::optional<std::vector<int>> hit_breakpoint_ids = std::nullopt);
     void clear_pending_stopped_event();
     bool has_pending_stopped_event();
+    bool is_step_stop_pending();
     bool is_represented_stop_while_halted() const;
 
     // For a live user-mode target, breakpoint updates briefly interrupt to a

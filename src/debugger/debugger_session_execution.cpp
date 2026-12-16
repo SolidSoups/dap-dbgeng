@@ -15,6 +15,7 @@ void debugger_session::continue_()
 {
     // Resuming invalidates the captured exception; exceptionInfo must never
     // describe a previous stop.
+    end_step();
     last_exception_.reset();
     stepping_ = false;
     const bool handled = std::exchange(resume_handled_, false);
@@ -23,22 +24,19 @@ void debugger_session::continue_()
 
 void debugger_session::step_into()
 {
-    last_exception_.reset();
-    stepping_ = true;
+    begin_step(util::step_kind::into);
     execute_debugger_command("t", "Could not step into");
 }
 
 void debugger_session::step_over()
 {
-    last_exception_.reset();
-    stepping_ = true;
+    begin_step(util::step_kind::over);
     execute_debugger_command("p", "Could not step over");
 }
 
 void debugger_session::step_out()
 {
-    last_exception_.reset();
-    stepping_ = true;
+    begin_step(util::step_kind::out);
     execute_debugger_command("gu", "Could not step out");
 }
 
@@ -153,7 +151,28 @@ void debugger_session::leave_int3_to_the_callback()
     }
 }
 
-bool debugger_session::is_last_event_swallowed_int3()
+// What the Exception callback answers for an int3 that is continued. While the engine steps it stops instead, and
+// wait_for_event picks the step up again: continuing from the callback makes the engine drop its step without a word.
+unsigned long debugger_session::continue_swallowed_int3() const
+{
+    return step_ && step_->engine_steps ? DEBUG_STATUS_BREAK : DEBUG_STATUS_GO_HANDLED;
+}
+
+// The same for an exception the program handles itself: it gets it as before, a hidden stop later. Without this another
+// thread's C++ exceptions and thread names lost 33 of 200 steps.
+unsigned long debugger_session::pass_exception_on(const EXCEPTION_RECORD64 &exception, unsigned long answer)
+{
+    if (!step_ || !step_->engine_steps || is_call_active())
+    {
+        return answer;
+    }
+    last_event_swallowed_ = true;
+    swallowed_address_ = exception.ExceptionAddress;
+    swallowed_code_ = exception.ExceptionCode;
+    return DEBUG_STATUS_BREAK;
+}
+
+bool debugger_session::is_last_event_swallowed()
 {
     ULONG type = 0;
     ULONG process = 0;
@@ -162,7 +181,7 @@ bool debugger_session::is_last_event_swallowed_int3()
     ULONG used = 0;
     return SUCCEEDED(control_->GetLastEventInformation(&type, &process, &thread, &info, sizeof(info), &used, nullptr, 0,
                                                        nullptr)) &&
-           type == DEBUG_EVENT_EXCEPTION && info.ExceptionRecord.ExceptionCode == 0x80000003u &&
+           type == DEBUG_EVENT_EXCEPTION && info.ExceptionRecord.ExceptionCode == swallowed_code_ &&
            info.ExceptionRecord.ExceptionAddress == swallowed_address_;
 }
 
@@ -173,9 +192,32 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
     for (;;)
     {
         stopped_on_swallowed_int3_ = false;
+        step_stop_ = step_stop::none;
         in_wait_for_event_.store(true);
         hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
         in_wait_for_event_.store(false);
+        if (hr == S_OK && step_ && (step_stop_ != step_stop::none || (stopped_on_swallowed_int3_ && step_->engine_steps)))
+        {
+            bool done = false;
+            if (step_stop_ != step_stop::none)
+            {
+                done = finish_or_repeat_step();
+            }
+            else
+            {
+                resume_handled_ = swallowed_code_ == 0x80000003u;
+                done = resume_silently();
+            }
+            if (!done)
+            {
+                continue;
+            }
+            if (on_break_hit)
+            {
+                on_break_hit();
+            }
+            break;
+        }
         if (hr != S_OK || !stopped_on_swallowed_int3_)
         {
             break;
@@ -183,6 +225,10 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
         // An interrupt sent in this gap can get lost; the watchdog resends it.
         spdlog::info("the engine stopped on an int3 that was continued; resuming");
         check_hr(control_->SetExecutionStatus(DEBUG_STATUS_GO_HANDLED), "Could not resume after a stray int3");
+    }
+    if (step_end_wanted_)
+    {
+        end_step();
     }
     // Detach instead of kill when the adapter exits. Without this, an adapter
     // crash or forced kill takes the target process down with it. Fails

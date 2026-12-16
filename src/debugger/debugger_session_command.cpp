@@ -2,6 +2,8 @@
 
 #include "debugger/debugger_session_internal.h"
 
+#include <condition_variable>
+
 #include <spdlog/spdlog.h>
 
 #include <chrono>
@@ -67,30 +69,65 @@ void debugger_session::detach_all_processes()
 // running target (alive in every measured run).
 void debugger_session::drain_late_hits_before_detach()
 {
-    const auto start = std::chrono::steady_clock::now();
+    using clock = std::chrono::steady_clock;
+    constexpr auto kQuiet = std::chrono::milliseconds(200);
+    constexpr auto kLimit = std::chrono::seconds(2);
+    // WaitForEvent's own timeout starts again with every debug event, and an editor sends debug output, thread and
+    // exception events all the time: one event every 16 ms kept this waiting forever. So quiet means no int3 and no
+    // stop, measured here, and at the limit the wait is ended from outside, with the target running.
+    std::mutex gate;
+    std::condition_variable ended;
+    bool done = false;
+    std::thread limit([&]() {
+        std::unique_lock<std::mutex> lock(gate);
+        if (!ended.wait_for(lock, kLimit, [&]() { return done; }))
+        {
+            (void)control_->SetInterrupt(DEBUG_INTERRUPT_EXIT);
+        }
+    });
+    const auto start = clock::now();
+    auto last_stop = start;
+    int stops = 0;
     try
     {
-        for (int round = 1;; ++round)
+        execute_debugger_command("g", "Could not resume for the detach drain");
+        for (;;)
         {
             last_exception_.reset();
-            execute_debugger_command("g", "Could not resume for the detach drain");
-            const HRESULT hr = control_->WaitForEvent(DEBUG_WAIT_DEFAULT, 200);
-            if (hr == S_FALSE)
+            last_event_swallowed_ = false;
+            const HRESULT hr = control_->WaitForEvent(DEBUG_WAIT_DEFAULT, 10);
+            const auto now = clock::now();
+            if (hr == E_PENDING || (hr == S_FALSE && now - start > kLimit))
             {
-                // Keep the engine's status in step with the running target (see wait_for_event).
                 (void)control_->SetExecutionStatus(DEBUG_STATUS_GO);
-                spdlog::info("detach drain: quiet for 200 ms after {} round(s); detaching", round);
-                return;
+                spdlog::info("detach drain: still {} stops after 2 s; detaching anyway", stops);
+                break;
             }
-            const auto last = last_exception_;
-            spdlog::info("detach drain: round {} stopped by {} (WaitForEvent {:#x}); continuing it", round,
-                         last ? fmt::format("exception {:#x} at {:#x}", last->code, last->address)
-                              : std::string("a break"),
-                         static_cast<std::uint32_t>(hr));
-            if (FAILED(hr) || std::chrono::steady_clock::now() - start > std::chrono::seconds(2))
+            if (FAILED(hr))
             {
-                spdlog::info("detach drain: gave up after {} round(s); detaching anyway", round);
-                return;
+                spdlog::info("detach drain: WaitForEvent {:#x}; detaching anyway", static_cast<std::uint32_t>(hr));
+                break;
+            }
+            if (last_event_swallowed_ || hr == S_OK)
+            {
+                last_stop = now;
+            }
+            if (hr == S_OK)
+            {
+                ++stops;
+                const auto last = last_exception_;
+                spdlog::info("detach drain: stopped by {}; continuing it",
+                             last ? fmt::format("exception {:#x} at {:#x}", last->code, last->address)
+                                  : std::string("a break"));
+                execute_debugger_command("g", "Could not resume for the detach drain");
+                continue;
+            }
+            // Keep the engine's status in step with the running target (see wait_for_event).
+            (void)control_->SetExecutionStatus(DEBUG_STATUS_GO);
+            if (now - last_stop > kQuiet)
+            {
+                spdlog::info("detach drain: quiet for 200 ms after {} stop(s); detaching", stops);
+                break;
             }
         }
     }
@@ -98,6 +135,12 @@ void debugger_session::drain_late_hits_before_detach()
     {
         spdlog::info("detach drain: failed; detaching anyway");
     }
+    {
+        std::lock_guard<std::mutex> lock(gate);
+        done = true;
+    }
+    ended.notify_one();
+    limit.join();
 }
 
 void debugger_session::terminate_current_process()

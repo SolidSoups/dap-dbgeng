@@ -112,6 +112,15 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             owner_->adapter_breakpoint_addresses_.insert(offset);
         }
+        ULONG own_id = DEBUG_ANY_ID;
+        if (bp != nullptr)
+        {
+            (void)bp->GetId(&own_id);
+        }
+        if (const auto for_step = owner_->handle_breakpoint_for_step(own_id, offset))
+        {
+            return *for_step;
+        }
         const std::uint32_t id = owner_->get_last_breakpoint_id();
         if (const auto during_call = owner_->handle_breakpoint_for_calls(id, offset))
         {
@@ -141,7 +150,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         // engine's sxd disposition and stop on every locally caught throw.
         if (first_chance != 0 && exception->ExceptionCode == 0xE06D7363u && !owner_->cpp_first_chance_break_)
         {
-            return DEBUG_STATUS_NO_CHANGE;
+            return owner_->pass_exception_on(*exception, DEBUG_STATUS_NO_CHANGE);
         }
         // 0x406D1388 is the MSVC thread-naming exception: a program raises it to
         // tell an attached debugger a thread's name and catches it itself. Unreal
@@ -150,7 +159,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         // Visual Studio does.
         if (first_chance != 0 && exception->ExceptionCode == 0x406D1388u)
         {
-            return DEBUG_STATUS_GO_NOT_HANDLED;
+            return owner_->pass_exception_on(*exception, DEBUG_STATUS_GO_NOT_HANDLED);
         }
         // Remember the event so an exceptionInfo request can describe the
         // stop. Set on the dispatcher thread (inside WaitForEvent), read
@@ -163,7 +172,8 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             owner_->last_event_swallowed_ = true;
             owner_->swallowed_address_ = exception->ExceptionAddress;
-            return DEBUG_STATUS_GO_HANDLED;
+            owner_->swallowed_code_ = exception->ExceptionCode;
+            return owner_->continue_swallowed_int3();
         }
         owner_->last_exception_ =
             last_exception_info{exception->ExceptionCode, exception->ExceptionAddress, first_chance != 0};
@@ -285,14 +295,18 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
             // The engine can stop on an int3 the Exception callback continued (an
             // engine break-in while more interrupts are outstanding). Reporting
             // nothing left the target stopped while the client thought it ran:
-            // wait_for_event resumes it. A step can't be resumed without losing
-            // it, so that one is shown as a stop.
+            // wait_for_event resumes it, and picks a pending step up again. A
+            // step that can't be picked up is shown as a stop.
+            if (owner_->step_stop_ != step_stop::none)
+            {
+                return DEBUG_STATUS_NO_CHANGE; // the pending step's own breakpoint: wait_for_event goes on with it
+            }
             if (owner_->last_event_swallowed_)
             {
                 owner_->last_event_swallowed_ = false;
-                if (owner_->is_last_event_swallowed_int3())
+                if (owner_->is_last_event_swallowed())
                 {
-                    if (!owner_->stepping_)
+                    if (!owner_->stepping_ || owner_->step_)
                     {
                         owner_->stopped_on_swallowed_int3_ = true;
                         return DEBUG_STATUS_NO_CHANGE;

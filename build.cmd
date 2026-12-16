@@ -1,5 +1,6 @@
 @echo off
 rem Builds the release adapter: build\windows-x64-release\src\dap-dbgeng.exe
+rem `build.cmd wip` builds the adapter and the unit tests in build\wip instead, next to the one Neovim runs.
 rem Needs Visual Studio 2022 or newer with "Desktop development with C++" (which brings CMake, Ninja and vcpkg).
 rem Works from cmd, PowerShell, Git Bash (cmd //c build.cmd) or a double-click.
 setlocal
@@ -31,7 +32,13 @@ echo vcpkg: %VCPKG_ROOT%
 rem The CMake and Ninja that ship with Visual Studio
 set "PATH=%VS%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%VS%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%PATH%"
 
-cmake --preset windows-x64-release || exit /b 1
-cmake --build build/windows-x64-release --target dap-dbgeng || exit /b 1
+set "OUT=windows-x64-release"
+set "TARGETS=dap-dbgeng"
+if not "%~1"=="" (
+    set "OUT=%~1"
+    set "TARGETS=dap-dbgeng dap-dbgeng-tests"
+)
+cmake --preset windows-x64-release -B build/%OUT% || exit /b 1
+cmake --build build/%OUT% --target %TARGETS% || exit /b 1
 echo.
-echo Built: %CD%\build\windows-x64-release\src\dap-dbgeng.exe
+echo Built: %CD%\build\%OUT%\src\dap-dbgeng.exe

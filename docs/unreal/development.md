@@ -23,7 +23,16 @@ most of its time inside `WaitForEvent` while the target runs.
 
 ## Build and unit tests
 
-`build.cmd` builds only the adapter. For the unit tests, from a shell where `build.cmd`'s environment is set up
+**Neovim runs `build/windows-x64-release/src/dap-dbgeng.exe`.** Only a tested build goes there, so debugging keeps working
+while you change the adapter. Work in progress is built, with the unit tests, in a folder of its own:
+
+```powershell
+cmd /c build.cmd wip
+```
+
+The test scripts take that one with `DAPDBGENG=<repo>\build\wip\src\dap-dbgeng.exe`.
+
+Plain `build.cmd` builds only the adapter, at the installed path. For the unit tests there, from a shell where `build.cmd`'s environment is set up
 (or `scripts\With-DevEnv.ps1 <command>`, which enters the Visual Studio environment for one command):
 
 ```powershell

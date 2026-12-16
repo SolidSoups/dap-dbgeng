@@ -27,6 +27,8 @@ constexpr int kCallFreezeMs = 100;
 constexpr int kCallLimitMs = 5000;
 // How often the wait looks at the clock and at a pause, edit or disconnect.
 constexpr int kCallSliceMs = 50;
+// The limit while a step of another thread waits: that thread stays frozen for the whole call.
+constexpr int kCallLimitDuringStepMs = 1000;
 constexpr std::size_t kMaxCallSlots = 8;
 
 constexpr std::uint32_t kInt3 = 0x80000003u;
@@ -253,6 +255,18 @@ bool debugger_session::is_silent_call_stop() const
     return calls_ != nullptr && calls_->active != nullptr && calls_->stop != call_stop::surfaced;
 }
 
+bool debugger_session::is_call_left_on(std::uint32_t thread) const
+{
+    return calls_ != nullptr && std::any_of(calls_->slots.begin(), calls_->slots.end(), [&](const auto &slot) {
+               return slot->in_use && slot->thread == thread;
+           });
+}
+
+bool debugger_session::is_call_active() const
+{
+    return calls_ != nullptr && calls_->active != nullptr;
+}
+
 bool debugger_session::is_call_break_in_wanted() const
 {
     return calls_ != nullptr && calls_->active != nullptr && calls_->break_in_wanted;
@@ -323,7 +337,13 @@ std::optional<unsigned long> debugger_session::handle_exception_for_calls(std::u
                          ok);
             last_event_swallowed_ = true; // resume if the engine stops on it anyway
             swallowed_address_ = address;
-            return DEBUG_STATUS_GO_HANDLED;
+            swallowed_code_ = kInt3;
+            if (step_ && step_->thread == thread)
+            {
+                step_->call_returned = true; // its registers were just replaced: nothing to pick up
+                step_->engine_steps = true;
+            }
+            return c.active == nullptr ? continue_swallowed_int3() : DEBUG_STATUS_GO_HANDLED;
         }
     }
     if (c.active == nullptr)
@@ -358,6 +378,7 @@ std::optional<unsigned long> debugger_session::handle_exception_for_calls(std::u
         {
             last_event_swallowed_ = true;
             swallowed_address_ = address;
+            swallowed_code_ = kInt3;
             return DEBUG_STATUS_GO_HANDLED;
         }
         if (last_int3_was_break_in_ && !(is_stop_wanted && is_stop_wanted()))
@@ -611,7 +632,20 @@ call_result debugger_session::run_call(call_slot &slot, const std::string &key, 
     c.break_in_wanted = false;
     stepping_ = false; // a step in progress ended at this hit
     const auto frozen_until = slot.started + std::chrono::milliseconds(kCallFreezeMs);
-    const auto limit = c.line_limit.value_or(slot.started + std::chrono::milliseconds(kCallLimitMs));
+    auto limit = c.line_limit.value_or(slot.started + std::chrono::milliseconds(kCallLimitMs));
+    // A step can't be picked up in the middle of a call. So its thread stays where it is, also when the others are
+    // released, and resume_silently plans the step anew from there.
+    frozen_threads stepping_thread;
+    if (step_)
+    {
+        remove_step_breakpoint();
+        step_->engine_steps = true;
+        if (step_->thread != thread_id)
+        {
+            stepping_thread.freeze({step_->thread}, thread_id);
+            limit = (std::min)(limit, slot.started + std::chrono::milliseconds(kCallLimitDuringStepMs));
+        }
+    }
     c.look_at = (std::min)(frozen_until, limit);
     frozen_threads frozen;
     // The engine's list: a Toolhelp snapshot walks every process and takes 35 ms.
@@ -718,6 +752,10 @@ call_result debugger_session::run_call(call_slot &slot, const std::string &key, 
     frozen.thaw();
     c.active = nullptr;
     c.break_in_wanted = false;
+    if (step_end_wanted_)
+    {
+        end_step();
+    }
     result.skipped_hits = c.skipped_hits;
     if (result.status == call_status::crashed)
     {
