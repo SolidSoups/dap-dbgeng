@@ -16,6 +16,7 @@ add_executable(dap-dbgeng-tests
   util/call_stub_tests.cpp
   util/dap_argument_reader_tests.cpp
   util/debugger_session_dap_factory_tests.cpp
+  util/step_plan_tests.cpp
   util/stray_break_tests.cpp
 )
 

@@ -12,6 +12,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -555,7 +556,7 @@ def sc_hit_count(s):
 
 
 def sc_step_over_skipped(s):
-    """Known gap check: step over TickTime() while a false condition sits inside it."""
+    """Step over TickTime() while a false condition sits inside it (a lost step until 2026-12-16)."""
     s.set_bps(SLATE, [{"line": 1655}, {"line": L_BP2, "condition": "CurrentTime < 0"}])
     n = s.cont()
     g = s.wait_stop(n, "stop on the TickTime() call")
@@ -565,10 +566,94 @@ def sc_step_over_skipped(s):
     s.req("next", {"threadId": s.tid}, 15)
     g = s.wait_stop(n, "step over TickTime()")
     if g:
-        log(f"      KNOWN-GAP CHECK: step over ended at line {g[1].get('line')} reason {g[0]['body'].get('reason')} (correct: 1658, reason step)")
+        s.check(g[1].get("line") == 1658 and g[0]["body"].get("reason") == "step", "step over ended as a step at line 1658")
     s.set_bps(SLATE, [], "clear")
     s.cont()
     s.run_free(3, "free after clearing")
+
+
+def next_lines(line, platform):
+    """Where a step over from a line of FSlateApplication::Tick may end. Slate ticks the platform part and the time part
+    in turns, or both: without the first (platform False) the second must run."""
+    return {1640: [1648], 1648: [1650, 1653], 1650: [1653], 1653: [1655, 1658] if platform else [1655], 1655: [1658],
+            1658: [1664], 1664: [1666]}.get(line)
+
+
+def sc_session(s):
+    """Five minutes of a user's debugging: a logpoint with a call in stepped code, one that many threads run, and step
+    over/in/out, pause, continue and edits at a person's pace. Every step must end on its line, as a step."""
+    rnd = random.Random(int(os.environ.get("SEED", "1")))
+    busy = [{"line": L_BP2, "logMessage": "LP {IsTicking()}"}]
+    stop_here = {"line": L_BP, "condition": "(int)TickType == 255"} if os.environ.get("CONDITIONAL") else {"line": L_BP}
+    sleep_log = [{"line": L_SLEEP, "logMessage": "LP sleep {Seconds}"}]
+    s.set_bps(SLEEP, sleep_log, "many threads")
+    s.set_bps(SLATE, busy + [stop_here])
+    counts, wrong = {}, []
+
+    def count(what):
+        counts[what] = counts.get(what, 0) + 1
+
+    def step(command, lines, what, edit=False):
+        n = s.d.mark()
+        s.req(command, {"threadId": s.tid}, 15)
+        if edit:
+            s.set_bps(SLATE, busy + [stop_here] + ([{"line": 1658, "logMessage": "LP landed"}] if rnd.random() < 0.5 else []), "during a step")
+        walker = s.tid
+        g = s.wait_stop(n, what, 20)
+        good = g and g[1].get("line") in lines and g[0]["body"].get("reason") == "step" and s.tid == walker
+        count(what if good else "WRONG " + what)
+        if not good:
+            wrong.append(f"{time.strftime('%X')} {what} from {line}: {g and (g[1].get('line'), g[0]['body'].get('reason'))}, not {lines}")
+        return g[1].get("line") if good else None
+
+    end = time.time() + float(os.environ.get("SESSION_S", "300"))
+    n = s.cont()
+    while time.time() < end:
+        at = s.wait_stop(n, "breakpoint", 30)
+        if not at:
+            return
+        count("breakpoint")
+        line = L_BP
+        platform = False
+        while line and next_lines(line, platform) and (line != 1664 or not platform):
+            time.sleep(rnd.uniform(0.2, 0.8))
+            if line == 1655 and rnd.random() < 0.5:
+                if step("stepIn", [1676, 1677, 1678], "step in"):
+                    time.sleep(rnd.uniform(0.2, 0.6))
+                    line = step("stepOut", [1655, 1658], "step out")
+                else:
+                    line = None
+            else:
+                edit = rnd.random() < 0.2
+                line = step("next", next_lines(line, platform), "step over, edited" if edit else "step over", edit)
+            platform = platform or line == 1650
+            if line and rnd.random() < 0.08:
+                break
+        if rnd.random() < 0.4:
+            s.set_bps(SLATE, busy, "breakpoint off")
+            n = s.cont()
+            time.sleep(rnd.uniform(0.5, 2))
+            n = s.d.mark()
+            s.req("pause", {"threadId": s.tid}, 15)
+            s.wait_stop(n, "pause", 15)
+            count("pause")
+            time.sleep(rnd.uniform(0.2, 0.6))
+            s.set_bps(SLATE, busy + [stop_here], "breakpoint on")
+        n = s.cont()
+    s.wait_stop(n, "last breakpoint", 30)
+    lines = s.d.lp_lines(0)
+    log(f"      {counts}, {len(lines)} log lines, {len([l for l in lines if 'sleep' not in l])} with a call")
+    lost = [e["body"]["output"] for e in s.d.evs(0, "output") if "step lost" in e["body"].get("output", "")]
+    s.check(not wrong, f"every step ended right: {wrong[:6]}")
+    s.check(not lost, f"no step was given up: {len(lost)}")
+    s.check(any("true" in l or "false" in l for l in lines if "sleep" not in l), "the call printed values")
+    s.set_bps(SLEEP, [], "clear")
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after the session")
+
+
+sc_session.seconds = 480
 
 
 def sc_mt_condition(s):
@@ -748,7 +833,7 @@ def sc_names(s):
 
 SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
                                           sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
-                                          sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_mt_condition,
+                                          sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_session, sc_mt_condition,
                                           sc_names, sc_names_cost, sc_calls, sc_calls_threads, sc_calls_left_running, sc_calls_detach]}
 
 
@@ -764,7 +849,7 @@ def main():
             break
         s = Scenario(name, pid)
         t = time.time()
-        timer = guard(s, 200)
+        timer = guard(s, getattr(SCENARIOS[name], "seconds", 200))
         try:
             s.attach()
             if s.tid is not None:

@@ -522,9 +522,9 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
             clear_pending_stopped_event();
             return;
         }
-        // Don't overwrite a reason the request thread already set (pause/step). In
-        // kernel mode the break-in surfaces as a 0x80000003 exception.
-        if (!has_pending_stopped_event())
+        // Don't overwrite a pause: its break-in surfaces as a 0x80000003 exception. A step never ends with one, so
+        // a __debugbreak or crash during a step is reported as what it is.
+        if (!has_pending_stopped_event() || (!self->is_kernel() && is_step_stop_pending()))
         {
             set_pending_stopped_event(
                 protocol::StoppedEventBodyReason::Exception,
@@ -574,6 +574,10 @@ void dap_server::report_break_stop()
     stop_wanted_.store(false);
     is_execution_running_.store(false);
     session_stop_or_exit_observed_.store(true);
+    if (!suppress_session_events_.load() && debugger_session_ != nullptr)
+    {
+        debugger_session_->end_step(); // a breakpoint update's own stop leaves a pending step alone
+    }
 
     // Read-and-clear under the lock so a pause set on the request thread is
     // visible here on the dispatcher thread.
@@ -659,6 +663,12 @@ bool dap_server::has_pending_stopped_event()
 {
     std::lock_guard<std::mutex> lock(pending_stopped_gate_);
     return pending_stopped_event_.has_value();
+}
+
+bool dap_server::is_step_stop_pending()
+{
+    std::lock_guard<std::mutex> lock(pending_stopped_gate_);
+    return pending_stopped_event_ && pending_stopped_event_->reason == protocol::StoppedEventBodyReason::Step;
 }
 
 bool dap_server::is_represented_stop_while_halted() const
@@ -992,6 +1002,17 @@ void dap_server::apply_breakpoint_update_while_running(debugger::debugger_sessio
     // wait_for_event. Interrupt to a clean stop with events suppressed, let the
     // wait loop unwind (freeing the dispatcher), then apply the update exactly
     // as in the stopped state and resume. The user never sees the transient stop.
+    // A step that is under way goes on afterwards, so the stop it ends with must still be reported as one.
+    std::optional<pending_stopped_event> step;
+    {
+        std::lock_guard<std::mutex> lock(pending_stopped_gate_);
+        if (pending_stopped_event_ && pending_stopped_event_->reason == protocol::StoppedEventBodyReason::Step)
+        {
+            step = pending_stopped_event_;
+        }
+    }
+    bool step_pending = false;
+    bool step_complete = false;
     run_with_suppressed_session_events([&]() {
         request_interrupt(session);
         join_wait_loop(); // returns once the suppressed break unwinds the wait loop
@@ -1000,10 +1021,25 @@ void dap_server::apply_breakpoint_update_while_running(debugger::debugger_sessio
 
         is_execution_running_.store(true);
         dispatcher_.invoke([&]() {
-            session.continue_();
+            step_complete = session.resume_silently(/*breakpoints_changed=*/true);
+            step_pending = session.is_step_pending();
             return 0;
         });
     });
+    if (step && step_pending)
+    {
+        std::lock_guard<std::mutex> lock(pending_stopped_gate_);
+        pending_stopped_event_ = step;
+    }
+    if (step_complete)
+    {
+        dispatcher_.invoke([&]() {
+            report_break_stop();
+            return 0;
+        });
+        restore_source_line_stepping_if_needed(session);
+        return;
+    }
     start_waiting_for_session_event(session);
 }
 
@@ -1139,7 +1175,12 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
         }
         reset_suspended_state();
         is_execution_running_.store(true);
-        session.continue_();
+        if (session.resume_silently())
+        {
+            gate.unlock();
+            report_break_stop(); // the step that was under way is complete
+            return false;
+        }
         return true; // releases the gate
     });
 }
