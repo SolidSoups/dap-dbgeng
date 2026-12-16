@@ -331,7 +331,7 @@ void dap_server::dispose_debugger_session()
     session_stop_or_exit_observed_.store(true);
     conditional_breakpoint_conditions_by_id_.clear();
     conditional_breakpoint_ids_by_path_.clear();
-    logpoint_messages_by_id_.clear();
+    logpoints_by_id_.clear();
     crashed_calls_.clear();
     failed_expressions_.clear();
     evaluated_expressions_.clear();
@@ -545,7 +545,7 @@ void dap_server::wire_debugger_session(debugger::debugger_session &session)
     session.is_plain_breakpoint = [this](std::uint32_t breakpoint_id) {
         const int id = static_cast<int>(breakpoint_id);
         return conditional_breakpoint_conditions_by_id_.count(id) == 0 && hit_conditions_by_id_.count(id) == 0 &&
-               logpoint_messages_by_id_.count(id) == 0;
+               logpoints_by_id_.count(id) == 0;
     };
 
     session.on_break_hit = [this]() {
@@ -969,7 +969,7 @@ void dap_server::update_conditional_breakpoint_state(const std::string &source_p
         }
         if (has_log_message)
         {
-            logpoint_messages_by_id_[breakpoint_id] = *request.log_message;
+            logpoints_by_id_[breakpoint_id] = {*request.log_message, source_path, request.line};
         }
         conditional_breakpoint_ids_by_path_[source_path].push_back(breakpoint_id);
     }
@@ -985,7 +985,7 @@ void dap_server::clear_conditional_breakpoint_state(const std::string &source_pa
     for (const int breakpoint_id : it->second)
     {
         conditional_breakpoint_conditions_by_id_.erase(breakpoint_id);
-        logpoint_messages_by_id_.erase(breakpoint_id);
+        logpoints_by_id_.erase(breakpoint_id);
         std::erase_if(crashed_calls_, [&](const auto &call) { return call.first == breakpoint_id; });
         std::erase_if(failed_expressions_, [&](const auto &failed) { return failed.first.first == breakpoint_id; });
         std::erase_if(evaluated_expressions_, [&](const auto &seen) { return seen.first == breakpoint_id; });
@@ -1049,7 +1049,7 @@ bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger
     (void)session;
     const int id = static_cast<int>(breakpoint_id);
     if (conditional_breakpoint_conditions_by_id_.count(id) == 0 && hit_conditions_by_id_.count(id) == 0 &&
-        logpoint_messages_by_id_.count(id) == 0)
+        logpoints_by_id_.count(id) == 0)
     {
         return false; // plain breakpoint -> surface the stop
     }
@@ -1113,11 +1113,18 @@ bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &s
         }
         if (stop)
         {
-            const auto log = logpoint_messages_by_id_.find(id);
-            if (log != logpoint_messages_by_id_.end())
+            const auto log = logpoints_by_id_.find(id);
+            if (log != logpoints_by_id_.end())
             {
-                queue_session_event(nlohmann::json(
-                    factory::create_output_event(format_logpoint_message(session, id, log->second) + "\n")));
+                // Only a logpoint's line carries a position: that is how a client tells it from the target's output.
+                protocol::OutputEvent event =
+                    factory::create_output_event(format_logpoint_message(session, id, log->second.message) + "\n");
+                protocol::Source source;
+                source.name = std::filesystem::path(log->second.path).filename().string();
+                source.path = log->second.path;
+                event.body.source = std::move(source);
+                event.body.line = log->second.line;
+                queue_session_event(nlohmann::json(event));
                 stop = false;
             }
         }

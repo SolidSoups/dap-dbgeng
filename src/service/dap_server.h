@@ -441,7 +441,13 @@ class dap_server : public protocol::dap_service
     // (case-insensitive key) so a path's previous conditions clear on replacement.
     std::map<int, std::string> conditional_breakpoint_conditions_by_id_;
     // Logpoint message by engine id; cleared with the conditions above.
-    std::map<int, std::string> logpoint_messages_by_id_;
+    struct logpoint
+    {
+        std::string message;
+        std::string path; // as the client asked for it, so it matches the client's own breakpoint
+        std::int64_t line = 0;
+    };
+    std::map<int, logpoint> logpoints_by_id_;
     // Hit condition and hits so far (after the condition passed) by engine id;
     // cleared with the conditions above, so re-sending a file's breakpoints
     // restarts the counts.
