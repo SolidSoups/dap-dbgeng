@@ -4,6 +4,8 @@ recurse_over, recurse_out   the step stays in its own level of a recursion (a lo
 real, trap, crash           a real breakpoint, __debugbreak or crash on another thread during the step stops there
 pause, edit, detach         during a step of 300 ms; after an edit the step still ends as one, after a detach the target lives
 entry, body                 step in with a logpoint at the entered function's first instruction or its first line
+void                        step over a call that returns nothing: the return address is the next line already
+chain                       four steps in a row
 landing                     the step ends on a line with a logpoint
 same                        a plain breakpoint of the user's at the very address where the step is picked up
 slow                        the logpoint's call takes 150 ms, longer than it holds the other threads
@@ -201,7 +203,8 @@ def detach():
         t = Target()
         t.set(START, NOISE, DEEP)
         at = t.go()
-        t.d.request("next", {"threadId": at["thread"]})
+        if at:  # nonstop output can keep the target from getting there
+            t.d.request("next", {"threadId": at["thread"]})
         time.sleep(random.uniform(0.0, 0.3))
         before = table.copy()
         t.finish()
@@ -219,6 +222,28 @@ def step_in(t):
     for _ in range(steps):
         pace()
         expect(t.step("stepIn", at), at, [L["ENTRY LINE"], L["ENTRY LINE"] + 1, L["INNER LINE"]])
+        at = t.go(at["thread"])
+
+
+def void(t):
+    t.set({"line": L["VOID LINE"]}, NOISE, DEEP)
+    at = t.go()
+    for _ in range(steps):
+        pace()
+        expect(t.step("next", at), at, L["VOID AFTER"])
+        at = t.go(at["thread"])
+
+
+def chain(t):
+    t.set({"line": L["VOID LINE"]}, NOISE, DEEP)
+    at = t.go()
+    for _ in range(steps):
+        for line in ("VOID AFTER", "STEP LINE", "AFTER LINE", "RECURSE START"):
+            time.sleep(random.uniform(0.02, 0.1))
+            end = t.step("next", at)
+            if not expect(end, at, L[line]):
+                break
+            at = end
         at = t.go(at["thread"])
 
 
@@ -305,7 +330,7 @@ def main():
         t = Target()
         try:
             {"recurse_over": recurse, "recurse_out": recurse, "real": other_stop, "trap": other_stop, "crash": other_stop,
-             "pause": during_step, "edit": during_step, "entry": step_in, "body": step_in, "landing": landing, "same": same,
+             "pause": during_step, "edit": during_step, "entry": step_in, "body": step_in, "landing": landing, "void": void, "chain": chain, "same": same,
              "slow": calls, "walk": plain, "events": plain}[name](t)
         except Exception as e:
             add("script stopped", repr(e))

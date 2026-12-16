@@ -572,8 +572,11 @@ def sc_step_over_skipped(s):
     s.run_free(3, "free after clearing")
 
 
-# Where a step over from each line of FSlateApplication::Tick must end when TickType is All.
-NEXT_LINE = {1640: 1648, 1648: 1650, 1650: 1653, 1653: 1655, 1655: 1658, 1658: 1664, 1664: 1666}
+def next_lines(line, platform):
+    """Where a step over from a line of FSlateApplication::Tick may end. Slate ticks the platform part and the time part
+    in turns, or both: without the first (platform False) the second must run."""
+    return {1640: [1648], 1648: [1650, 1653], 1650: [1653], 1653: [1655, 1658] if platform else [1655], 1655: [1658],
+            1658: [1664], 1664: [1666]}.get(line)
 
 
 def sc_session(s):
@@ -600,17 +603,19 @@ def sc_session(s):
         good = g and g[1].get("line") in lines and g[0]["body"].get("reason") == "step" and s.tid == walker
         count(what if good else "WRONG " + what)
         if not good:
-            wrong.append(f"{what}: {g and (g[1].get('line'), g[0]['body'].get('reason'))}, not {lines}")
+            wrong.append(f"{time.strftime('%X')} {what} from {line}: {g and (g[1].get('line'), g[0]['body'].get('reason'))}, not {lines}")
         return g[1].get("line") if good else None
 
     end = time.time() + float(os.environ.get("SESSION_S", "300"))
     n = s.cont()
     while time.time() < end:
-        if not s.wait_stop(n, "breakpoint", 30):
+        at = s.wait_stop(n, "breakpoint", 30)
+        if not at:
             return
         count("breakpoint")
         line = L_BP
-        while line in NEXT_LINE:
+        platform = False
+        while line and next_lines(line, platform) and (line != 1664 or not platform):
             time.sleep(rnd.uniform(0.2, 0.8))
             if line == 1655 and rnd.random() < 0.5:
                 if step("stepIn", [1676, 1677, 1678], "step in"):
@@ -620,7 +625,8 @@ def sc_session(s):
                     line = None
             else:
                 edit = rnd.random() < 0.2
-                line = step("next", [NEXT_LINE[line]], "step over, edited" if edit else "step over", edit)
+                line = step("next", next_lines(line, platform), "step over, edited" if edit else "step over", edit)
+            platform = platform or line == 1650
             if line and rnd.random() < 0.08:
                 break
         if rnd.random() < 0.4:

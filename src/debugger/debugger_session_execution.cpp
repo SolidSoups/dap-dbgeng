@@ -193,6 +193,7 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
     {
         stopped_on_swallowed_int3_ = false;
         step_stop_ = step_stop::none;
+        event_seen_ = false;
         in_wait_for_event_.store(true);
         hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
         in_wait_for_event_.store(false);

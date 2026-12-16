@@ -295,6 +295,17 @@ std::optional<unsigned long> debugger_session::handle_breakpoint_for_step(std::u
     return DEBUG_STATUS_BREAK;
 }
 
+// The engine called a step over a line complete in the middle of that line. It does so now and then, one instruction on,
+// when the step before ended at a breakpoint of ours (5 of 88 steps in the editor).
+bool debugger_session::is_step_unfinished() const
+{
+    ULONG thread = 0;
+    return step_ && step_->engine_steps && !event_seen_ && !is_call_active() && step_->kind != util::step_kind::out &&
+           !step_->by_instruction && SUCCEEDED(system_objects_->GetCurrentThreadSystemId(&thread)) &&
+           thread == step_->thread && stack_pointer() == step_->stack && instruction_pointer() != step_->address &&
+           line_at(instruction_pointer()) == step_->line;
+}
+
 // The engine stopped at a breakpoint of the step itself. Returns true when the step is done.
 bool debugger_session::finish_or_repeat_step()
 {
@@ -306,6 +317,10 @@ bool debugger_session::finish_or_repeat_step()
             execute_debugger_command("g", "Could not continue the step"); // its breakpoint is at the return already
             return false;
         }
+    }
+    else if (stop == step_stop::unfinished)
+    {
+        spdlog::debug("step {}: ended on its own line at {:#x}, issued again", step_->command, instruction_pointer());
     }
     else if (step_->done_there || (!step_->by_instruction && line_at(instruction_pointer()) != step_->line))
     {

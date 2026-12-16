@@ -59,9 +59,16 @@ __declspec(noinline) int Recurse(int Level)
     return Sum;
 }
 
+// Returns nothing, so the instruction after the call belongs to the next line.
+__declspec(noinline) void Void(int Count)
+{
+    Deep(Count);
+}
+
 __declspec(noinline) int Walk(int Count)
 {
-    int Sum = Count;
+    Void(Count); // VOID LINE
+    int Sum = Count; // VOID AFTER
     Sum += Inner(Count); // STEP LINE
     Sum += 1;            // AFTER LINE
     Sum += Recurse(3);   // RECURSE START

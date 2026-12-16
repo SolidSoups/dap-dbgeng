@@ -107,6 +107,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
     STDMETHOD(Breakpoint)(PDEBUG_BREAKPOINT bp) override
     {
         owner_->last_event_swallowed_ = false;
+        owner_->event_seen_ = true;
         ULONG64 offset = 0;
         if (bp != nullptr && SUCCEEDED(bp->GetOffset(&offset)) && offset != 0)
         {
@@ -140,6 +141,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
             return DEBUG_STATUS_NO_CHANGE;
         }
         owner_->last_event_swallowed_ = false;
+        owner_->event_seen_ = true;
         if (const auto for_call = owner_->handle_exception_for_calls(exception->ExceptionCode,
                                                                      exception->ExceptionAddress, first_chance != 0))
         {
@@ -297,6 +299,10 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
             // nothing left the target stopped while the client thought it ran:
             // wait_for_event resumes it, and picks a pending step up again. A
             // step that can't be picked up is shown as a stop.
+            if (owner_->is_step_unfinished())
+            {
+                owner_->step_stop_ = step_stop::unfinished;
+            }
             if (owner_->step_stop_ != step_stop::none)
             {
                 return DEBUG_STATUS_NO_CHANGE; // the pending step's own breakpoint: wait_for_event goes on with it

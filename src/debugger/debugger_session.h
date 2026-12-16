@@ -338,10 +338,11 @@ class debugger_session
         bool done_there = false;       // else the step is issued again there
         bool on_user_breakpoint = false;
         // The thread may not have run its first instruction yet. The engine can then report the breakpoint it starts
-        // from once more, which is no new hit: the registers are the same. Seen up to three times in one step; the
-        // limit is for a one-line loop that comes back to its own breakpoint with the same registers.
+        // from once more, which is no new hit: the registers are the same. Every hit of another thread can cause one
+        // (nine in a row in the editor). The limit is for a one-line loop that comes back to its own breakpoint with
+        // the same registers.
         bool unmoved = true;
-        int start_repeats_left = 8;
+        int start_repeats_left = 100;
         std::vector<std::uint64_t> registers;
     };
     enum class step_stop
@@ -349,6 +350,7 @@ class debugger_session
         none,
         picked_up,
         at_start,
+        unfinished,
     };
     enum class pickup_result
     {
@@ -359,7 +361,9 @@ class debugger_session
     std::optional<pending_step> step_;
     step_stop step_stop_ = step_stop::none; // the last break was the step's own business
     bool step_end_wanted_ = false;
+    bool event_seen_ = false; // a breakpoint or exception callback ran during this wait
     void begin_step(util::step_kind kind);
+    bool is_step_unfinished() const;
     void lose_step(const char *why);
     void repeat_step();
     bool finish_or_repeat_step();
