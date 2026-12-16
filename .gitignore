@@ -30,3 +30,5 @@ TODO.md
 
 # MkDocs rendered output (docs site is built on demand; only sources are tracked)
 site/
+dbgeng_stderr.txt
+out_*.txt
