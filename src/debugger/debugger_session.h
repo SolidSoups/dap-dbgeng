@@ -26,7 +26,7 @@ std::uint64_t memory_hard_limit_bytes();
 // directly.
 //
 // Threading: dbgeng has thread affinity. Every method (except interrupt(),
-// which uses the cross-thread-safe IDebugControl::SetInterrupt) must be called
+// see debugger_session_break_in.cpp) must be called
 // from the single dbgeng worker thread that constructed the session.
 class debugger_session
 {

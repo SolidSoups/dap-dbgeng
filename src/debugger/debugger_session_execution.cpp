@@ -233,7 +233,7 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
     if (hr == S_FALSE)
     {
         // Timed out: the target still runs, but the engine's status is now BREAK
-        // and a SetInterrupt would never arrive (8 of 8 lost, 2026-12-15).
+        // and a break-in would never arrive (8 of 8 lost, 2026-12-15).
         check_hr(control_->SetExecutionStatus(DEBUG_STATUS_GO), "Could not keep waiting after a timeout");
     }
 }

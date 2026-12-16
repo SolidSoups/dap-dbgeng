@@ -366,8 +366,8 @@ void dap_server::disconnect_debugger_session(const disconnect_request_options &o
 
     // If the target is running, the dispatcher thread is blocked inside
     // wait_for_event, so a dispatcher-bound detach/dispose would queue behind it
-    // forever. Break in off-dispatcher first (thread-safe SetInterrupt), or claim
-    // a hit being decided in the wait loop: SetInterrupt is lost while nothing
+    // forever. Break in off-dispatcher first, or claim
+    // a hit being decided in the wait loop: a break-in is lost while nothing
     // runs (a disconnect during a slow logpoint hung the adapter, 2026-12-15).
     if (is_execution_running_.load())
     {

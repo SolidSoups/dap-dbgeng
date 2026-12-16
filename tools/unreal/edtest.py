@@ -655,7 +655,7 @@ def sc_session(s):
             platform = platform or line == 1650
             if line and rnd.random() < 0.08:
                 break
-        if rnd.random() < 0.4:
+        if rnd.random() < float(os.environ.get("PAUSES", "0.4")):
             s.set_bps(SLATE, busy, "breakpoint off")
             n = s.cont()
             time.sleep(rnd.uniform(0.5, 2))

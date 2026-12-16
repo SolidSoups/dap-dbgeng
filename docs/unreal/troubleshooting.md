@@ -78,6 +78,8 @@ running. Each adapter that died while attached left one extra suspend count on e
 
 - **If it was paused (F6)**, rescue it: `python -I -X utf8 tools\unreal\rescue.py <pid>`. It attaches, reads the
   suspend counts, resumes the extra ones, and detaches.
+- **Frozen after a pause and continue, adapters built before 2026-12-16**: the same rescue, after detaching. A thread can still have a
+  single step pending and crash the editor with `0x80000004`; newer adapters clear it and resume the editor themselves at the detach.
 - **If it was stopped at a breakpoint**, it can't be saved: the breakpoint exception was never answered, and the
   editor crashes with `0x80000003` a few seconds after it resumes. Save nothing; restart it.
 

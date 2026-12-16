@@ -22,8 +22,8 @@ void dap_server::handle_pause_request(const protocol::PauseRequest &request)
     {
         // The target is running, so the dispatcher thread is blocked inside
         // wait_for_event. Break-in must NOT go through the dispatcher (it would
-        // queue behind the blocked wait); interrupt() issues the engine's
-        // thread-safe SetInterrupt off-dispatcher. We don't select a thread here.
+        // queue behind the blocked wait); interrupt() breaks in without
+        // the engine, off-dispatcher. We don't select a thread here.
         reset_suspended_state();
         set_pending_stopped_event(protocol::StoppedEventBodyReason::Pause, "Execution paused.");
         request_interrupt(session);

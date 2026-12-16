@@ -14,7 +14,8 @@ most of its time inside `WaitForEvent` while the target runs.
 | Breakpoints, module guess (`guess_owning_module`) | `src/debugger/debugger_session_breakpoints.cpp` |
 | Values through the data model (locals, watch, hover, natvis) | `src/debugger/debugger_session_model.cpp` |
 | Attach, dump files, the attach break | `src/debugger/debugger_session_targets.cpp` |
-| Continue / step / pause, `WaitForEvent` | `src/debugger/debugger_session_execution.cpp` |
+| Continue / step, `WaitForEvent` | `src/debugger/debugger_session_execution.cpp` |
+| Stopping a running target (pause, breakpoint edits), resuming one the engine left suspended | `src/debugger/debugger_session_break_in.cpp` |
 | Picking a step up after a hit that doesn't stop | `src/debugger/debugger_session_step.cpp`, the decision in `src/util/step_plan.h` |
 | Memory watchdog | `src/debugger/debugger_session_memory_guard.cpp`, job object in `src/main.cpp` |
 | Hit-count parsing | `src/util/hit_condition.h` |
@@ -61,6 +62,33 @@ folder.
 
 After a rebuild, Neovim picks up the new exe at the next attach. Detach first: the build can't replace an exe that's
 running.
+
+## No engine calls from another thread, SetInterrupt included
+
+Microsoft documents `IDebugControl::SetInterrupt` as safe from any thread. It isn't. dbgeng keeps "every thread is suspended" as bit 0x2
+of its global `g_EngStatus`. The thread in `WaitForEvent` changes that variable without a lock (`SuspendExecution` sets the bit,
+`ResumeExecution` clears it), and `DebugClient::SetInterrupt` ends with an unlocked `bts [g_EngStatus], 7`. When a breakpoint is hit
+between that instruction's read and its write, the old value goes back and the bit is gone. `ResumeExecution` returns at once when the bit is clear, so the
+target never runs again: pause still stops, continue does nothing, and after a detach every thread keeps a suspend count of 1,
+some with a single step pending. An Unreal editor froze that way on 2026-12-16 (System32 dbgeng 10.0.26200).
+
+So the adapter stops a target with `DebugBreakProcess`, which does the same without that write. Every way into the engine:
+
+| From another thread | Now |
+|---|---|
+| Pause, breakpoint edit, disconnect (`interrupt`) | `DebugBreakProcess`; `SetInterrupt` only for kernel and remote targets |
+| The same once more when no break-in came for 500 ms (watchdog) | `DebugBreakProcess` |
+| Still none after 3 s and no event for 1 s (a target stuck in the loader) | `SetInterrupt`, once: without events the engine isn't writing |
+| End of the detach drain after 2 s | `DebugBreakProcess` |
+| Memory guard's abort at 4 GB | `SetInterrupt(EXIT)`, only while stopped: `engine_resume_gate_` keeps the engine from entering `WaitForEvent` or detaching meanwhile |
+| Everything else | goes through the dispatcher; `throw_if_disposed` logs an error if not |
+
+Two nets under it, both logged as warnings, because neither should ever be needed: after a detach, a target whose threads all stay suspended is
+resumed (`resume_target_left_suspended`), and when `WaitForEvent` fails the console says so and the target is let go (`give_up_on_target`).
+
+To reproduce: `clear_bit.py clear` clears the bit by hand, `fail` makes the wait fail. `addhammer.py` patches a test build that breaks in every few
+milliseconds, `hammer.py engine 5 150` then freezes or crashes about 1 run in 3 the old way, `hammer.py adapter 5 280` none in 66,000 break-ins.
+`engine_state.py` reads `g_EngStatus` and the engine's own suspend counts from a running adapter. All in `tools/unreal`, most in `freeze/`.
 
 ## How a step is picked up
 
