@@ -133,6 +133,7 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `dbgeng_short.py <pid> detach\|logpoint\|condition` | one small test per session; `start()` / `finish()` are the attach/detach helpers |
 | `dbgeng_model.py <pid>` | locals, expansion, hover, watch through the data model |
 | `dbgeng_hits.py <pid>` | hit counts and logpoints |
+| `clearhit/clearhit.py`, `clearhit/hitcount.py` | on their own program (`build.cmd`): is a hit printed or counted more than once around a pause, clear or edit? Mode `core` starves the break-in thread, so it happens nearly every time |
 | `dbgeng_memory.py <pid> [soft_mb] [cap_mb]` | memory guard (`700 3000` for a quick run) |
 | `dbgeng_stress.py <pid> [phase …]` | the stress test: phases `cycles stops burst bad churn logpoint exits`, opt-in `unknownfile`; checks the editor after each phase |
 | `killtest.py <pid>` | kills the adapter while attached: **costs you the editor**, use a throwaway one |
