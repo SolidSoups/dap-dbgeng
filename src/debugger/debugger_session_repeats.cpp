@@ -116,6 +116,14 @@ bool debugger_session::is_held_by_break_in(std::uint32_t breakpoint_id)
     return break_in_repeats_.should_drop({resumed_hit_->thread, breakpoint_id, resumed_hit_->address, resumed_hit_->registers}, break_in);
 }
 
+// The user saw a stop and goes on: every hit from here on is a new one. A break-in that got lost, or the second of a resent
+// pair, no longer counts; when it arrives after all, the count stays at 0.
+void debugger_session::start_hits_over()
+{
+    break_in_repeats_.forget_all();
+    break_ins_out_.store(0);
+}
+
 void debugger_session::log_dropped_hits()
 {
     if (const int dropped = break_in_repeats_.take_dropped(); dropped > 0)

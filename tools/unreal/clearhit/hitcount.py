@@ -52,7 +52,7 @@ for i in range(int(args[0])):
     here = passes()
     off.append((here - (first // int(args[1]) + 1) * int(args[1]) if args[7] == "condition" else here - first - int(args[1]), pauses))
 print(f"stops off by (passes, after how many pauses): {off}")
-print(f"{sum(abs(x) > 1 for x, _ in off)} of {len(off)} wrong")
+print(f"{sum(x > 0 or -x > n for x, n in off)} of {len(off)} wrong (late, or early by more than one per pause); exact {sum(x == 0 for x, _ in off)}, most early {-min(x for x, _ in off)}")
 d.request("disconnect", {"terminateDebuggee": False}, timeout=15)
 timer.cancel()
 target.kill()

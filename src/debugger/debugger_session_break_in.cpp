@@ -141,7 +141,7 @@ void debugger_session::send_break_in()
 // The break-in that can still hold hits back, 0 for none. One that got lost must not count for ever.
 std::uint64_t debugger_session::break_in_on_its_way() const
 {
-    constexpr std::uint64_t kGivenUpAfterMs = 5000;
+    constexpr std::uint64_t kGivenUpAfterMs = 1000; // 25 to 50 ms in the editor; a longer wait would cost real hits
     const std::uint64_t sent = break_in_tick_.load();
     return break_ins_out_.load() > 0 && ::GetTickCount64() - sent < kGivenUpAfterMs ? sent : 0;
 }

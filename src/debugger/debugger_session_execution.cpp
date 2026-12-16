@@ -16,7 +16,7 @@ void debugger_session::continue_()
     // Resuming invalidates the captured exception; exceptionInfo must never
     // describe a previous stop.
     end_step();
-    break_in_repeats_.forget_all(); // the user saw a stop: every hit from here on is a new one
+    start_hits_over();
     last_exception_.reset();
     stepping_ = false;
     const bool handled = std::exchange(resume_handled_, false);

@@ -410,6 +410,7 @@ class debugger_session
     util::break_in_repeats break_in_repeats_;
     bool is_held_by_break_in(std::uint32_t breakpoint_id); // right after is_repeated_hit
     void log_dropped_hits();
+    void start_hits_over();
 
     // The engine handle (QI'd into every IDebugXxx interface we need).
     HMODULE dbgeng_module_ = nullptr;
