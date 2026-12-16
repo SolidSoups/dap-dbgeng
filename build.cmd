@@ -36,7 +36,7 @@ set "OUT=windows-x64-release"
 set "TARGETS=dap-dbgeng"
 if not "%~1"=="" (
     set "OUT=%~1"
-    set "TARGETS=dap-dbgeng dap-dbgeng-tests"
+    set "TARGETS=dap-dbgeng dap-dbgeng-tests test_launch test_attach test_struct_1 test_exception_1 test_data_1"
 )
 cmake --preset windows-x64-release -B build/%OUT% || exit /b 1
 cmake --build build/%OUT% --target %TARGETS% || exit /b 1

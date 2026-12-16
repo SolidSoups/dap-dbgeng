@@ -572,6 +572,32 @@ def sc_step_over_skipped(s):
     s.run_free(3, "free after clearing")
 
 
+def sc_set_fields(s):
+    """Fields of `this`: set in the console, read back, put back. (From Locals the engine refuses fields behind a pointer.)"""
+    s.set_bps(SLATE, [{"line": L_LOG}])
+    n = s.cont()
+    if not s.wait_stop(n, "stop in FSlateApplication::Tick"):
+        return
+    frame = s.req("stackTrace", {"threadId": s.tid, "startFrame": 0, "levels": 1})["body"]["stackFrames"][0]["id"]
+    this = s.req("evaluate", {"expression": "this", "frameId": frame, "context": "watch"})["body"]
+
+    def fields(reference):
+        return s.req("variables", {"variablesReference": reference}, 60)["body"]["variables"]
+
+    children = fields(this["variablesReference"])
+    s.check(any(v.get("memoryReference") for v in children), "fields have an address")
+    for name, new in [("Scale", "2"), ("DragTriggerDistance", "7"), ("bRenderOffScreen", "1")]:
+        read = lambda: s.req("evaluate", {"expression": "this->" + name, "frameId": frame, "context": "watch"})["body"]["result"]
+        old = read()
+        s.repl(f"?? this->{name} = {new}")
+        now = read()
+        s.repl(f"?? this->{name} = {dict(true='1', false='0').get(old, old)}")
+        s.check(now != old and read() == old, f"console `?? this->{name} = {new}`: {old} -> {now} -> {read()}")
+    s.set_bps(SLATE, [], "clear")
+    s.cont()
+    s.run_free(3, "free after setting fields")
+
+
 def next_lines(line, platform):
     """Where a step over from a line of FSlateApplication::Tick may end. Slate ticks the platform part and the time part
     in turns, or both: without the first (platform False) the second must run."""
@@ -831,7 +857,7 @@ def sc_names(s):
     s.set_bps(SLATE, [])
 
 
-SCENARIOS = {f.__name__[3:]: f for f in [sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
+SCENARIOS = {f.__name__[3:]: f for f in [sc_set_fields, sc_log_hot, sc_log_then_break, sc_step_out_near_log, sc_edit_while_running,
                                           sc_pause_while_logging, sc_multithread_log, sc_condition_and_log,
                                           sc_detach_while_logging, sc_slow_eval_edits, sc_cond_true_rip, sc_cond_false_run, sc_hit_count, sc_step_over_skipped, sc_session, sc_mt_condition,
                                           sc_names, sc_names_cost, sc_calls, sc_calls_threads, sc_calls_left_running, sc_calls_detach]}

@@ -38,3 +38,15 @@ if(MSVC)
   target_link_options(test_exception_1 PRIVATE /DEBUG)
   target_link_options(test_data_1 PRIVATE /DEBUG)
 endif()
+
+# The recorded sessions name these programs in build/windows-x64/test-targets. Any other build folder puts a copy there,
+# or those replay tests skip themselves.
+set(RECORDED_TARGETS "${CMAKE_SOURCE_DIR}/build/windows-x64/test-targets")
+if(NOT "${CMAKE_BINARY_DIR}/test-targets" STREQUAL "${RECORDED_TARGETS}")
+  foreach(target test_launch test_attach test_struct_1 test_exception_1 test_data_1)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${RECORDED_TARGETS}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${target}>" "$<TARGET_PDB_FILE:${target}>" "${RECORDED_TARGETS}"
+      VERBATIM)
+  endforeach()
+endif()

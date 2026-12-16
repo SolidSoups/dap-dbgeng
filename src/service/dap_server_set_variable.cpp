@@ -49,7 +49,7 @@ void dap_server::handle_set_variable_request(const protocol::SetVariableRequest 
     // A struct-field container assigns through the symbol group by the field's full
     // access path (e.g. "t.origin.x"), which the engine resolves and writes with
     // type awareness - distinct from the top-level locals/registers path below.
-    if (container.kind == variable_container_kind::structure)
+    if (container.kind == variable_container_kind::structure || container.kind == variable_container_kind::model)
     {
         handle_set_struct_field(request, container, variables_reference, name, value);
         return;
@@ -198,6 +198,14 @@ void dap_server::handle_set_struct_field(const protocol::SetVariableRequest &req
         return;
     }
     const std::string expression = child->evaluate_name.value_or(name);
+    const bool is_model = container.kind == variable_container_kind::model;
+    if (is_model && expression == container.evaluate_name) // "[Raw View]" and the like carry their parent's path
+    {
+        send_error_response(request.seq, request.command,
+                            fmt::format("'{}' is a computed entry, it can't be set.", name));
+        return;
+    }
+    const std::string shown_at = is_model ? child->memory_reference.value_or(std::string{}) : std::string{};
 
     try
     {
@@ -208,6 +216,14 @@ void dap_server::handle_set_struct_field(const protocol::SetVariableRequest &req
             try
             {
                 session.set_current_thread(static_cast<std::uint32_t>(container.thread_id));
+                // A natvis entry can be named like a field and show something else.
+                if (!shown_at.empty() &&
+                    fmt::format("0x{:x}", session.get_symbol_address(container.frame_number, expression).first) !=
+                        shown_at)
+                {
+                    throw std::runtime_error(
+                        fmt::format("'{}' isn't the field shown here, use an assignment in the console.", expression));
+                }
                 const debugger::variable_node updated =
                     session.set_local_value(container.frame_number, expression, value);
 

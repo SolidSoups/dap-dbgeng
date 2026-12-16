@@ -317,7 +317,8 @@ TEST(Replay, LaunchExpandsNestedStructLocals)
             const std::string evaluate_name = v.value("evaluateName", std::string{});
             const std::string type = v.value("type", std::string{});
             const int reference = v.value("variablesReference", 0);
-            if (reference > 0 && type.rfind("struct", 0) == 0)
+            // The data model names the type "vector3", the symbol group "struct vector3".
+            if (reference > 0 && evaluate_name == "v" && type.find("vector3") != std::string::npos)
             {
                 struct_local_expandable = true;
             }
