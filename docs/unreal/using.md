@@ -84,10 +84,24 @@ Logpoints can call functions. Conditions, watches and hover can't: they only rea
 **A call runs the real code in the editor, at every hit, with everything it does**: a function that spawns, logs, locks
 or changes a value does so each time the line is reached. Call only functions that just look something up.
 
+**Unreal's small helpers work although they are inlined** (2026-12-16). The adapter reads the fields the engine's code would read; nothing runs:
+
+| On | Works |
+|---|---|
+| `TArray` | `Num()`, `IsEmpty()`, `IsValidIndex(3)` |
+| `TMap`, `TSet` | `Num()`, `IsEmpty()` |
+| `FString` | `Len()`, `IsEmpty()` |
+| An object pointer | `IsValid(Ptr)`, `!IsValid(Ptr)` |
+| `TWeakObjectPtr` | `IsValid()`, `Get()`, `Weak.Get()->GetX()` |
+| `TObjectPtr` | `Get()`; use it to go further: `{this->PersistentLevel.Get()->Actors.Num()}` (`->` straight on it fails) |
+
+`IsValid(Ptr)` on a pointer whose object is gone says `there is no valid object there`. A class with its own `IsValid()` or `IsEmpty()` is
+not covered.
+
 What is refused, with `<error: reason>` in the log line:
 
-- **Inlined functions:** `IsValid is inlined here, no copy to call`. Unreal inlines small functions in DebugGame too, so this is common:
-  `TArray::Num()` and `IsValid(Object)` can't be called. Read the fields instead (`{Items}` shows `Num=`).
+- **Inlined functions:** `IsValid is inlined here, no copy to call`. Unreal inlines small functions in DebugGame too, so your own
+  short getters are often gone. Read the fields instead. Unreal's common ones work anyway, see below.
 - More than one function that fits, a wrong argument count, unknown names.
 - Functions that return a struct or string by value (`GetName()`, `GetActorLocation()`).
 - A null or unreadable object, or a variable the compiler has dropped at that line.
@@ -99,8 +113,7 @@ Limits: all calls of one log line together get 5 seconds. A call that takes long
 crashes is caught, and that logpoint doesn't call it again until you edit it. Other threads run on when a call takes over 0.1 s; breakpoint hits
 they pass in that time are counted in a console line.
 
-**Conditions and `{expr}`** read memory only. They can't call functions: `{Target.IsValid()}` prints
-`<error: ...>`. Read the fields the function would check instead (`{Target.Actor.DebugPtr}`).
+**Conditions** read memory only. They can't call functions; a condition with a call stops every time.
 
 ## Hover and watches
 
