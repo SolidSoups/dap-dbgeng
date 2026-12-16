@@ -224,6 +224,11 @@ class debugger_session
     void terminate_current_process();
 
     // Props -------------------------------------------------------------------
+    // Dispatcher thread only.
+    bool is_detached() const
+    {
+        return detached_;
+    }
     bool is_kernel() const
     {
         return is_kernel_;

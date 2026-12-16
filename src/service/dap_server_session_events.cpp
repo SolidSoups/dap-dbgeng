@@ -99,10 +99,17 @@ void dap_server::wait_for_session_event_loop(debugger::debugger_session *session
     {
         while (debugger_session_.get() == session && !session_stop_or_exit_observed_.load())
         {
-            dispatcher_.invoke([session]() {
-                session->wait_for_event();
-                return 0;
+            const bool detached = dispatcher_.invoke([session]() {
+                if (!session->is_detached())
+                {
+                    session->wait_for_event();
+                }
+                return session->is_detached();
             });
+            if (detached)
+            {
+                break; // a disconnect got in between: there is nothing to wait for
+            }
             // A conditional/hit-count/logpoint hit broke in silently: decide it
             // here, out of the engine's callback; if it resumed, keep waiting.
             if (try_handle_pending_hit_and_resume(*session))
