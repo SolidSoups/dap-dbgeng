@@ -64,7 +64,8 @@ are handled). A file in a folder that doesn't match its module's name won't veri
 
 **Hit counts** follow Visual Studio's rules. `20` (or `== 20`) stops on the 20th hit only. `>= 20` stops on every
 hit from the 20th on. `% 10` stops on every 10th. With a condition too, only hits where the condition is true count.
-The count restarts when you set the breakpoint again or attach again.
+The count restarts when you set the breakpoint again or attach again. Each pause or breakpoint
+edit while it counts can make it stop up to one hit early.
 
 **Logpoints** print to the Repl panel and keep running: `Tick {TickType}` prints `Tick PlatformAndInput (0x2)`. Use
 `{{` and `}}` for literal braces. Combine one with a hit count (`% 10`) to sample a hot line. Write `{this->Member}`, not
