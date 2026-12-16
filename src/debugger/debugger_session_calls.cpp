@@ -682,10 +682,8 @@ call_result debugger_session::run_call(call_slot &slot, const std::string &key, 
             std::chrono::duration_cast<std::chrono::milliseconds>(c.look_at - steady::now()).count();
         c.stop = call_stop::none;
         stopped_on_swallowed_int3_ = false;
-        in_wait_for_event_.store(true);
-        const HRESULT hr = control_->WaitForEvent(
-            kWaitDefaultFlags, static_cast<ULONG>(std::clamp<long long>(left, 1, kCallSliceMs)));
-        in_wait_for_event_.store(false);
+        const HRESULT hr =
+            wait_in_engine(kWaitDefaultFlags, static_cast<ULONG>(std::clamp<long long>(left, 1, kCallSliceMs)));
         if (FAILED(hr))
         {
             ULONG status = 0;

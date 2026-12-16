@@ -46,17 +46,6 @@ void debugger_session::enable_instruction_stepping()
     execute_debugger_command("l-t", "Could not enable instruction stepping");
 }
 
-void debugger_session::interrupt()
-{
-    throw_if_disposed();
-    // The one cross-thread-safe engine call: request an active interrupt (the
-    // programmatic equivalent of Ctrl+Break). Works for user-mode and kernel.
-    interrupt_sent_tick_.store(::GetTickCount64()); // before the call: the break-in clears it
-    check_hr(control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE), "Could not interrupt target");
-    const int sent = interrupts_sent_.fetch_add(1) + 1;
-    spdlog::info("interrupt {} sent, waiting for events: {}", sent, in_wait_for_event_.load());
-}
-
 bool debugger_session::handle_stray_int3(std::uint64_t address)
 {
     util::int3_facts facts;
@@ -194,9 +183,7 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
         stopped_on_swallowed_int3_ = false;
         step_stop_ = step_stop::none;
         event_seen_ = false;
-        in_wait_for_event_.store(true);
-        hr = control_->WaitForEvent(kWaitDefaultFlags, timeout);
-        in_wait_for_event_.store(false);
+        hr = wait_in_engine(kWaitDefaultFlags, timeout);
         if (hr == S_OK && step_ && (step_stop_ != step_stop::none || (stopped_on_swallowed_int3_ && step_->engine_steps)))
         {
             bool done = false;

@@ -119,7 +119,13 @@ void dap_server::wait_for_session_event_loop(debugger::debugger_session *session
     {
         if (debugger_session_.get() == session)
         {
-            spdlog::error("Failed while waiting for a debugger session event: {}", exception.what());
+            const std::string reason =
+                util::debugger_session_dispatcher::unwrap_failure_message(exception, exception.what());
+            spdlog::error("Failed while waiting for a debugger session event: {}", reason);
+            if (!session->is_kernel())
+            {
+                give_up_on_target(*session, reason);
+            }
         }
     }
 
@@ -134,6 +140,30 @@ void dap_server::wait_for_session_event_loop(debugger::debugger_session *session
         wait_loop_active_ = false;
     }
     restore_source_line_stepping_after_stop_ = false;
+}
+
+// The engine can't wait for the target any more. Left like that the target stays suspended and the client waits forever,
+// so say it and let the target go. The client answers the terminated event with a disconnect, which ends the adapter.
+void dap_server::give_up_on_target(debugger::debugger_session &session, const std::string &reason)
+{
+    wait_failed_.store(true);
+    std::string outcome = "It was detached and keeps running; attach again to go on.";
+    try
+    {
+        dispatcher_.invoke([&]() {
+            session.detach_current_process();
+            return 0;
+        });
+    }
+    catch (const std::exception &exception)
+    {
+        spdlog::error("Could not detach after the failed wait: {}", exception.what());
+        outcome = "Detaching failed too; it is let go when the adapter exits.";
+    }
+    is_execution_running_.store(false);
+    clear_pending_stopped_event();
+    send_console_line(fmt::format("The debugger lost the target ({}). {}", reason, outcome));
+    queue_session_event(nlohmann::json(protocol::TerminatedEvent{}));
 }
 
 void dap_server::drain_pending_disposed_session()

@@ -23,6 +23,17 @@ void debugger_session::detach_current_process()
 void debugger_session::detach_all_processes()
 {
     throw_if_disposed();
+    if (detached_)
+    {
+        return;
+    }
+    if (detach_without_engine())
+    {
+        detached_ = true;
+        terminate_debuggee_on_dispose_ = false;
+        resume_target_left_suspended();
+        return;
+    }
     // Drop every breakpoint before letting the target go: a hardware
     // watchpoint left in the debug registers outlives the detach and freezes
     // the process when it fires with no debugger attached. `bc *` alone is
@@ -41,20 +52,23 @@ void debugger_session::detach_all_processes()
     catch (...)
     {
     }
-    if (!is_kernel_ && !adapter_breakpoint_addresses_.empty())
+    if (!is_kernel_ && (!adapter_breakpoint_addresses_.empty() || interrupt_sent_tick_.load() != 0))
     {
         drain_late_hits_before_detach();
     }
     terminate_debuggee_on_dispose_ = false;
     try
     {
+        const std::lock_guard<std::mutex> lock(engine_resume_gate_); // the detach resumes the target
         check_hr(client_->DetachProcesses(), "Could not detach processes");
     }
     catch (...)
     {
-        terminate_debuggee_on_dispose_ = true;
+        terminate_debuggee_on_dispose_ = !detach_debuggee_on_dispose_; // an attached program outlives us
         throw;
     }
+    detached_ = true;
+    resume_target_left_suspended();
 }
 
 // A thread that executed one of our int3s just before `bc *` has its exception
@@ -82,7 +96,16 @@ void debugger_session::drain_late_hits_before_detach()
         std::unique_lock<std::mutex> lock(gate);
         if (!ended.wait_for(lock, kLimit, [&]() { return done; }))
         {
-            (void)control_->SetInterrupt(DEBUG_INTERRUPT_EXIT);
+            // Not SetInterrupt, see debugger_session_break_in.cpp. The Exception callback stops at any int3 now.
+            drain_over_.store(true);
+            try
+            {
+                send_break_in();
+            }
+            catch (const std::exception &exception)
+            {
+                spdlog::warn("detach drain: {}", exception.what());
+            }
         }
     });
     const auto start = clock::now();
@@ -95,11 +118,12 @@ void debugger_session::drain_late_hits_before_detach()
         {
             last_exception_.reset();
             last_event_swallowed_ = false;
-            const HRESULT hr = control_->WaitForEvent(DEBUG_WAIT_DEFAULT, 10);
+            const HRESULT hr = wait_in_engine(DEBUG_WAIT_DEFAULT, 10);
             const auto now = clock::now();
-            if (hr == E_PENDING || (hr == S_FALSE && now - start > kLimit))
+            if ((hr == S_OK && drain_over_.load()) || (hr == S_FALSE && now - start > kLimit))
             {
-                (void)control_->SetExecutionStatus(DEBUG_STATUS_GO);
+                const bool int3 = hr == S_OK && last_exception_ && last_exception_->code == 0x80000003u;
+                (void)control_->SetExecutionStatus(int3 ? DEBUG_STATUS_GO_HANDLED : DEBUG_STATUS_GO);
                 spdlog::info("detach drain: still {} stops after 2 s; detaching anyway", stops);
                 break;
             }
@@ -124,7 +148,7 @@ void debugger_session::drain_late_hits_before_detach()
             }
             // Keep the engine's status in step with the running target (see wait_for_event).
             (void)control_->SetExecutionStatus(DEBUG_STATUS_GO);
-            if (now - last_stop > kQuiet)
+            if (now - last_stop > kQuiet && interrupt_sent_tick_.load() == 0) // no break-in still on its way
             {
                 spdlog::info("detach drain: quiet for 200 ms after {} stop(s); detaching", stops);
                 break;

@@ -9,6 +9,7 @@ add_subdirectory(protocol)
 add_library(dap-dbgeng-objects OBJECT
   dap/dap_server.cpp
   debugger/debugger_session.cpp
+  debugger/debugger_session_break_in.cpp
   debugger/debugger_session_breakpoints.cpp
   debugger/debugger_session_call_expression.cpp
   debugger/debugger_session_calls.cpp

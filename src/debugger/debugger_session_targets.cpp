@@ -176,6 +176,7 @@ void debugger_session::launch(const std::string &executable_path, std::optional<
                                               resolved_working_dir.c_str(), nullptr, 0, DEBUG_ATTACH_DEFAULT),
              "Could not launch target");
     wait_for_event();
+    remember_target();
     leave_int3_to_the_callback();
 }
 
@@ -216,6 +217,7 @@ void debugger_session::attach(int process_id)
     attach_process_native(process_server_handle_, process_id);
     last_exception_.reset();
     wait_for_event();
+    remember_target();
 
     // The first wait ends at the attach's process event, before Windows has
     // reported the target's modules (1 module known on a test program, against

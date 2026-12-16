@@ -430,7 +430,24 @@ class debugger_session
     // When the last interrupt() was sent (GetTickCount64), 0 once its break-in
     // arrived. The watchdog thread resends one that got lost.
     std::atomic<std::uint64_t> interrupt_sent_tick_{0};
+    std::atomic<int> break_ins_resent_{0};
+    std::atomic<std::uint64_t> last_event_tick_{0};
     void resend_lost_interrupt();
+
+    // Stopping the target, and the engine's lost "suspended" bit (debugger_session_break_in.cpp).
+    std::atomic<HANDLE> target_process_{nullptr}; // local user-mode targets only
+    std::vector<DWORD> first_threads_;            // the target's threads at the first stop
+    bool suspend_checked_ = false;
+    bool detached_ = false;
+    std::atomic<bool> drain_over_{false}; // the detach drain took too long: stop at the next int3
+    std::mutex engine_resume_gate_;       // held to enter WaitForEvent and to detach
+    void remember_target();
+    void forget_target();
+    void send_break_in();
+    HRESULT wait_in_engine(unsigned long flags, unsigned long timeout);
+    bool detach_without_engine();
+    void resume_target_left_suspended();
+    const std::thread::id engine_thread_ = std::this_thread::get_id();
     void start_memory_guard();
     void stop_memory_guard();
     void release_stale_model_handles();
@@ -471,7 +488,7 @@ class debugger_session
     // hit (util/stray_break.h). Dispatcher thread only.
     std::set<std::uint64_t> adapter_breakpoint_addresses_;
     std::uint64_t dbg_break_point_offset_ = 0;
-    // Number of SetInterrupt calls made; logged with each classified int3.
+    // Number of break-ins sent; logged with each classified int3.
     std::atomic<int> interrupts_sent_{0};
     // Records the addresses of all live breakpoints (before a `bc`).
     void remember_breakpoint_addresses();

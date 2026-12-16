@@ -176,7 +176,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         // removed adapter breakpoint, an extra engine break-in, or the user's own
         // int3. Only the first two may be continued (util/stray_break.h).
         if (first_chance != 0 && exception->ExceptionCode == 0x80000003u && !owner_->is_kernel_ &&
-            owner_->handle_stray_int3(exception->ExceptionAddress))
+            owner_->handle_stray_int3(exception->ExceptionAddress) && !owner_->drain_over_.load())
         {
             owner_->last_event_swallowed_ = true;
             owner_->swallowed_address_ = exception->ExceptionAddress;
@@ -529,7 +529,9 @@ debugger_session::~debugger_session()
         // Removes breakpoints and resumes the target. Harmless if a disconnect
         // request already detached.
         client_->EndSession(DEBUG_END_ACTIVE_DETACH);
+        resume_target_left_suspended();
     }
+    forget_target();
 
     try
     {
@@ -608,6 +610,11 @@ void debugger_session::throw_if_disposed() const
     if (disposed_)
     {
         throw std::runtime_error("debugger_session has been disposed.");
+    }
+    // dbgeng's state is only safe on the thread that waits for events (debugger_session_break_in.cpp).
+    if (std::this_thread::get_id() != engine_thread_)
+    {
+        spdlog::error("an engine call came from another thread than the engine's");
     }
 }
 } // namespace dap_dbgeng::debugger

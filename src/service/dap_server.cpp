@@ -329,6 +329,7 @@ void dap_server::dispose_debugger_session()
     reset_launch_configuration_state();
     clear_pending_stopped_event();
     session_stop_or_exit_observed_.store(true);
+    wait_failed_.store(false);
     conditional_breakpoint_conditions_by_id_.clear();
     conditional_breakpoint_ids_by_path_.clear();
     logpoints_by_id_.clear();
@@ -1016,6 +1017,10 @@ void dap_server::apply_breakpoint_update_while_running(debugger::debugger_sessio
     run_with_suppressed_session_events([&]() {
         request_interrupt(session);
         join_wait_loop(); // returns once the suppressed break unwinds the wait loop
+        if (wait_failed_.load())
+        {
+            throw std::runtime_error("The debugger lost the target and detached from it.");
+        }
 
         apply();
 
@@ -1077,8 +1082,16 @@ void dap_server::request_interrupt(debugger::debugger_session &session)
             return;
         }
     }
-    stop_wanted_.store(true);
-    session.interrupt();
+    stop_wanted_.store(true); // before the break-in: it can arrive at once
+    try
+    {
+        session.interrupt();
+    }
+    catch (...)
+    {
+        stop_wanted_.store(false);
+        throw;
+    }
 }
 
 bool dap_server::try_handle_pending_hit_and_resume(debugger::debugger_session &session)

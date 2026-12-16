@@ -42,6 +42,7 @@ std::vector<std::uint64_t> registers_of(ULONG thread_id, std::uint64_t &instruct
 // At every event: has the thread that was resumed from a breakpoint left it?
 void debugger_session::note_event()
 {
+    last_event_tick_.store(::GetTickCount64());
     if (!resumed_hit_)
     {
         return;
