@@ -33,6 +33,14 @@ cmd /c build.cmd wip
 
 The test scripts take that one with `DAPDBGENG=<repo>\build\wip\src\dap-dbgeng.exe`.
 
+The `Replay` tests play recorded sessions against the adapter. They need `DAP_DBGENG_WINDBG_PATH=C:\Windows\System32\dbgeng.dll`
+(forward or back slashes, the dll itself) and the sample programs in `build/windows-x64/test-targets`, where the recordings
+expect them; `build.cmd wip` puts them there. **Count the skipped tests: more than 4 means something is missing.** 4 need a
+kernel target or `dbgsrv.exe`. 6 fail with
+System32's dbgeng, with upstream v0.3.0 too: `MemoryReadWrite`, `SetExpressionAssignsNestedField`, `FunctionBreakpointStopsInMain`,
+`InstructionBreakpointStopsAtAddress`, `CppExceptionFilterStopsAndDescribesTheThrow`, `DataBreakpointFiresOnWatchedWrite`.
+`LaunchConditionalBreakpoint` and `LaunchBreakpointOpenDisassembly` fail now and then, also upstream: an event and a response swap places.
+
 Plain `build.cmd` builds only the adapter, at the installed path. For the unit tests there, from a shell where `build.cmd`'s environment is set up
 (or `scripts\With-DevEnv.ps1 <command>`, which enters the Visual Studio environment for one command):
 

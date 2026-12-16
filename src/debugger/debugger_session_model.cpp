@@ -166,7 +166,7 @@ std::uint32_t type_size_of(IModelObject *object)
     return static_cast<std::uint32_t>(size);
 }
 
-std::uint64_t address_of(IModelObject *object)
+std::uint64_t address_of(IModelObject *object, IDebugHost *host)
 {
     const ModelObjectKind kind = kind_of(object);
     if (kind != ObjectTargetObject && kind != ObjectTargetObjectReference)
@@ -174,11 +174,25 @@ std::uint64_t address_of(IModelObject *object)
         return 0;
     }
     Location location{};
-    if (FAILED(object->GetLocation(&location)) || location.HostDefined != 0)
+    if (FAILED(object->GetLocation(&location)))
     {
         return 0;
     }
-    return location.Offset;
+    if (location.HostDefined == 0)
+    {
+        return location.Offset;
+    }
+    // A stack local: its place is relative to the frame. Fails for one that lives in a register.
+    com_ptr<IDebugHostContext> context;
+    com_ptr<IDebugHostMemory2> memory;
+    Location linear{};
+    if (FAILED(object->GetContext(context.put())) || !context || host == nullptr ||
+        FAILED(host->QueryInterface(__uuidof(IDebugHostMemory2), reinterpret_cast<void **>(memory.put()))) ||
+        FAILED(memory->LinearizeLocation(context.get(), location, &linear)) || linear.HostDefined != 0)
+    {
+        return 0;
+    }
+    return linear.Offset;
 }
 
 std::optional<std::uint64_t> pointer_value_of(IModelObject *object)
@@ -409,7 +423,7 @@ void read_intrinsic(IModelObject *object, typed_value &out)
     ::VariantClear(&value);
 }
 
-typed_value typed_value_of(IModelObject *object)
+typed_value typed_value_of(IModelObject *object, IDebugHost *host)
 {
     typed_value out;
     com_ptr<IDebugHostType> type;
@@ -424,7 +438,7 @@ typed_value typed_value_of(IModelObject *object)
     {
         return out;
     }
-    out.address = address_of(object);
+    out.address = address_of(object, host);
     switch (kind)
     {
     case TypeUDT:
@@ -447,7 +461,7 @@ typed_value typed_value_of(IModelObject *object)
             {
                 return out;
             }
-            return typed_value_of(target.get());
+            return typed_value_of(target.get(), host);
         }
         const auto value = pointer_value_of(object);
         com_ptr<IDebugHostType> pointee;
@@ -561,7 +575,7 @@ struct debugger_session::model_state
         value.name = name;
         value.value = value_text_of(object);
         value.type = type_name_of(object);
-        value.address = address_of(object);
+        value.address = address_of(object, host);
         value.size = value.address != 0 ? type_size_of(object) : 0;
         if (may_have_children(object))
         {
@@ -813,7 +827,7 @@ typed_value debugger_session::evaluate_typed(const std::string &expression)
 {
     com_ptr<IModelObject> result;
     evaluate_object(0, expression, result.put());
-    return typed_value_of(result.get());
+    return typed_value_of(result.get(), model_->host);
 }
 
 // Whether `object.name` is a method of the data model, like Count on an array.

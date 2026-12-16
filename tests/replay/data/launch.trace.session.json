@@ -1,0 +1,1377 @@
+{
+  "messages": [
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "adapterID": "dbgeng",
+          "clientID": "vscode",
+          "clientName": "Visual Studio Code",
+          "columnsStartAt1": true,
+          "linesStartAt1": true,
+          "locale": "en",
+          "pathFormat": "path",
+          "supportsANSIStyling": true,
+          "supportsArgsCanBeInterpretedByShell": true,
+          "supportsInvalidatedEvent": true,
+          "supportsMemoryEvent": true,
+          "supportsMemoryReferences": true,
+          "supportsProgressReporting": true,
+          "supportsRunInTerminalRequest": true,
+          "supportsStartDebuggingRequest": true,
+          "supportsVariablePaging": true,
+          "supportsVariableType": true
+        },
+        "command": "initialize",
+        "seq": 1,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "exceptionBreakpointFilters": [
+            {
+              "default": false,
+              "description": "Break when a C++ exception is thrown (first chance).",
+              "filter": "cpp",
+              "label": "C++ exceptions"
+            }
+          ],
+          "supportSuspendDebuggee": false,
+          "supportTerminateDebuggee": true,
+          "supportsClipboardContext": true,
+          "supportsConditionalBreakpoints": true,
+          "supportsConfigurationDoneRequest": true,
+          "supportsDataBreakpoints": true,
+          "supportsDelayedStackTraceLoading": true,
+          "supportsDisassembleRequest": true,
+          "supportsEvaluateForHovers": false,
+          "supportsExceptionInfoRequest": true,
+          "supportsFunctionBreakpoints": true,
+          "supportsHitConditionalBreakpoints": false,
+          "supportsInstructionBreakpoints": true,
+          "supportsLogPoints": false,
+          "supportsModulesRequest": true,
+          "supportsReadMemoryRequest": true,
+          "supportsRestartFrame": false,
+          "supportsRestartRequest": false,
+          "supportsSetExpression": true,
+          "supportsSetVariable": true,
+          "supportsSingleThreadExecutionRequests": false,
+          "supportsStepBack": false,
+          "supportsSteppingGranularity": true,
+          "supportsTerminateRequest": true,
+          "supportsValueFormattingOptions": false,
+          "supportsWriteMemoryRequest": true
+        },
+        "command": "initialize",
+        "request_seq": 1,
+        "seq": 1,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "event": "initialized",
+        "seq": 2,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "__configurationTarget": 6,
+          "__sessionId": "d4c75f73-a999-4c86-b566-b25acdef7af6",
+          "cwd": "C:/Users/elima/src/dap-dbgeng\\build\\windows-x64\\test-targets",
+          "dbgengPath": "C:/Windows/System32/dbgeng.dll",
+          "name": "Debug Test Target (Launch)",
+          "program": "C:/Users/elima/src/dap-dbgeng\\build\\windows-x64\\test-targets\\test_struct_1.exe",
+          "request": "launch",
+          "sources": [
+            "C:/Users/elima/src/dap-dbgeng"
+          ],
+          "trace": "C:/Users/elima/src/dap-dbgeng/tests/replay/data/launch.trace.session.json",
+          "type": "dbgeng"
+        },
+        "command": "launch",
+        "seq": 2,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "category": "console",
+          "output": "WARNING: The debugger does not have a current process or thread\nWARNING: Many commands will not work\nLine number information will be loaded\nWARNING: The debugger does not have a current process or thread\nWARNING: Many commands will not work\nSource options are 1:\n     1/t - Step/trace by source line\nWARNING: The debugger does not have a current process or thread\nWARNING: Many commands will not work\nSource search path is: C:/Users/elima/src/dap-dbgeng\n\n************* Path validation summary **************\nResponse                         Time (ms)     Location\nOK                                             C:/Users/elima/src/dap-dbgeng\nNo .natvis files found at C:\\Windows\\System32\\Visualizers.\nNo .natvis files found at C:\\Users\\elima\\AppData\\Local\\Dbg\\Visualizers.\n\nMicrosoft (R) Windows Debugger Version 10.0.26100.1 AMD64\nCopyright (c) Microsoft Corporation. All rights reserved.\n\nCommandLine: C:/Users/elima/src/dap-dbgeng\\build\\windows-x64\\test-targets\\test_struct_1.exe\nStarting directory: C:/Users/elima/src/dap-dbgeng\\build\\windows-x64\\test-targets\nUnable to add extension DLL: ntsdexts\nUnable to add extension DLL: uext\nUnable to add extension DLL: exts\n\n************* Path validation summary **************\nResponse                         Time (ms)     Location\nDeferred                                       srv*\nSymbol search path is: srv*\nExecutable search path is: \nModLoad: 00007ff6`08a90000 00007ff6`08bce000   test_struct_1.exe\n"
+        },
+        "event": "output",
+        "seq": 33,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "command": "launch",
+        "request_seq": 2,
+        "seq": 34,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "isLocalProcess": true,
+          "name": "C:/Users/elima/src/dap-dbgeng\\build\\windows-x64\\test-targets\\test_struct_1.exe",
+          "startMethod": "launch"
+        },
+        "event": "process",
+        "seq": 35,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "breakpoints": [
+            {
+              "line": 37
+            }
+          ],
+          "lines": [
+            37
+          ],
+          "source": {
+            "name": "struct-1.cpp",
+            "path": "C:/Users/elima/src/dap-dbgeng\\test-targets\\testapp\\struct-1.cpp"
+          },
+          "sourceModified": false
+        },
+        "command": "setBreakpoints",
+        "seq": 3,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "breakpoints": [
+            {
+              "id": 0,
+              "line": 37,
+              "source": {
+                "name": "struct-1.cpp",
+                "path": "C:/Users/elima/src/dap-dbgeng\\test-targets\\testapp\\struct-1.cpp"
+              },
+              "verified": true
+            }
+          ]
+        },
+        "command": "setBreakpoints",
+        "request_seq": 3,
+        "seq": 36,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "configurationDone",
+        "seq": 4,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "command": "configurationDone",
+        "request_seq": 4,
+        "seq": 37,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "allThreadsContinued": true,
+          "threadId": 20108
+        },
+        "event": "continued",
+        "seq": 38,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "category": "console",
+          "output": "ModLoad: 00007ffc`b3890000 00007ffc`b3afc000   ntdll.dll\nModLoad: 00007ffc`b20f0000 00007ffc`b21bb000   C:\\Windows\\System32\\KERNEL32.DLL\nModLoad: 00007ffc`b0ad0000 00007ffc`b0ed7000   C:\\Windows\\System32\\KERNELBASE.dll\nBreakpoint 0 hit\n"
+        },
+        "event": "output",
+        "seq": 42,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "allThreadsStopped": true,
+          "description": "Paused on breakpoint 0.",
+          "hitBreakpointIds": [
+            0
+          ],
+          "reason": "breakpoint",
+          "threadId": 20108
+        },
+        "event": "stopped",
+        "seq": 43,
+        "type": "event"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 5,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 5,
+        "seq": 44,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 6,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 6,
+        "seq": 45,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 1,
+          "startFrame": 0,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 7,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 7,
+        "seq": 46,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 8,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 8,
+        "seq": 47,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "frameId": 1006043783
+        },
+        "command": "scopes",
+        "seq": 9,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown frame id '1006043783'. Request stackTrace again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "scopes",
+        "request_seq": 9,
+        "seq": 48,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 6
+        },
+        "command": "variables",
+        "seq": 10,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '6'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 10,
+        "seq": 49,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 19,
+          "startFrame": 1,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 11,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 11,
+        "seq": 50,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 4
+        },
+        "command": "variables",
+        "seq": 12,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '4'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 12,
+        "seq": 51,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 2
+        },
+        "command": "variables",
+        "seq": 13,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '2'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 13,
+        "seq": 52,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 3
+        },
+        "command": "variables",
+        "seq": 14,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '3'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 14,
+        "seq": 53,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "name": "x",
+          "value": "20",
+          "variablesReference": 2
+        },
+        "command": "setVariable",
+        "seq": 15,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '2'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "setVariable",
+        "request_seq": 15,
+        "seq": 54,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "name": "id",
+          "value": "43",
+          "variablesReference": 4
+        },
+        "command": "setVariable",
+        "seq": 16,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '4'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "setVariable",
+        "request_seq": 16,
+        "seq": 55,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "threadId": 34356
+        },
+        "command": "next",
+        "seq": 17,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "next",
+        "request_seq": 17,
+        "seq": 56,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 18,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 18,
+        "seq": 57,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 1,
+          "startFrame": 0,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 19,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 19,
+        "seq": 58,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "frameId": 1006043783
+        },
+        "command": "scopes",
+        "seq": 20,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown frame id '1006043783'. Request stackTrace again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "scopes",
+        "request_seq": 20,
+        "seq": 59,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 6
+        },
+        "command": "variables",
+        "seq": 21,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '6'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 21,
+        "seq": 60,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 19,
+          "startFrame": 1,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 22,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 22,
+        "seq": 61,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 7
+        },
+        "command": "variables",
+        "seq": 23,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '7'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 23,
+        "seq": 62,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 1
+        },
+        "command": "variables",
+        "seq": 24,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '1'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 24,
+        "seq": 63,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 4
+        },
+        "command": "variables",
+        "seq": 25,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '4'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 25,
+        "seq": 64,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 3
+        },
+        "command": "variables",
+        "seq": 26,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '3'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 26,
+        "seq": 65,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 2
+        },
+        "command": "variables",
+        "seq": 27,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '2'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 27,
+        "seq": 66,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 5
+        },
+        "command": "variables",
+        "seq": 28,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '5'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 28,
+        "seq": 67,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "threadId": 34356
+        },
+        "command": "next",
+        "seq": 29,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "next",
+        "request_seq": 29,
+        "seq": 68,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 30,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 30,
+        "seq": 69,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 1,
+          "startFrame": 0,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 31,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 31,
+        "seq": 70,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "frameId": 1006043783
+        },
+        "command": "scopes",
+        "seq": 32,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown frame id '1006043783'. Request stackTrace again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "scopes",
+        "request_seq": 32,
+        "seq": 71,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 6
+        },
+        "command": "variables",
+        "seq": 33,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '6'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 33,
+        "seq": 72,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 19,
+          "startFrame": 1,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 34,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 34,
+        "seq": 73,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 5
+        },
+        "command": "variables",
+        "seq": 35,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '5'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 35,
+        "seq": 74,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 4
+        },
+        "command": "variables",
+        "seq": 36,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '4'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 36,
+        "seq": 75,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "variablesReference": 1
+        },
+        "command": "variables",
+        "seq": 37,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown variablesReference '1'. Request scopes again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "variables",
+        "request_seq": 37,
+        "seq": 76,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "threadId": 34356
+        },
+        "command": "next",
+        "seq": 38,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "next",
+        "request_seq": 38,
+        "seq": 77,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {},
+        "command": "threads",
+        "seq": 39,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "threads": [
+            {
+              "id": 20108,
+              "name": "Thread 20108 (current)"
+            }
+          ]
+        },
+        "command": "threads",
+        "request_seq": 39,
+        "seq": 78,
+        "success": true,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 1,
+          "startFrame": 0,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 40,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 40,
+        "seq": 79,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "levels": 19,
+          "startFrame": 1,
+          "threadId": 34356
+        },
+        "command": "stackTrace",
+        "seq": 41,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "stackTrace",
+        "request_seq": 41,
+        "seq": 80,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "frameId": 1006043783
+        },
+        "command": "scopes",
+        "seq": 42,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Unknown frame id '1006043783'. Request stackTrace again for the current stop.",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "scopes",
+        "request_seq": 42,
+        "seq": 81,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "threadId": 34356
+        },
+        "command": "continue",
+        "seq": 43,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "body": {
+          "error": {
+            "format": "Could not resolve engine thread id. HRESULT=0x80004002",
+            "id": 1,
+            "showUser": true
+          }
+        },
+        "command": "continue",
+        "request_seq": 43,
+        "seq": 82,
+        "success": false,
+        "type": "response"
+      }
+    },
+    {
+      "direction": "in",
+      "message": {
+        "arguments": {
+          "restart": false,
+          "terminateDebuggee": false
+        },
+        "command": "disconnect",
+        "seq": 44,
+        "type": "request"
+      }
+    },
+    {
+      "direction": "out",
+      "message": {
+        "command": "disconnect",
+        "request_seq": 44,
+        "seq": 83,
+        "success": true,
+        "type": "response"
+      }
+    }
+  ],
+  "version": 1
+}
