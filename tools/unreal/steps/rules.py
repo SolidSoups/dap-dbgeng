@@ -268,6 +268,9 @@ def same(t):
     # The return address of Inner: stop in it once and read its caller's instruction.
     t.set(START, NOISE, {"line": L["INNER LINE"]})
     inner = t.go(at["thread"])
+    while inner["line"] != L["INNER LINE"]:  # the engine can report START a second time
+        print("  same: START came again before Inner")
+        inner = t.go(at["thread"])
     address = inner["frames"][1]["instructionPointerReference"]
     t.set(START, NOISE, DEEP)
     r = t.d.request("setInstructionBreakpoints", {"breakpoints": [{"instructionReference": address}]})

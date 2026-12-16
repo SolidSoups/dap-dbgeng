@@ -83,6 +83,14 @@ Things that aren't obvious:
 - During a logpoint's call the stepping thread stays frozen, and the call gets 1 s instead of 5.
 - Not covered: an exception that unwinds past the frame. The editor runs on, as before.
 
+## Rules for inlined helpers
+
+`src/debugger/inlined_rules.cpp` is asked only where the interpreter would say "is inlined here, no copy to call". To add one:
+read the engine's code, find every field with `find()` or `integer()` **before** reading memory, return nothing if one is
+missing, throw when the memory makes no sense. Then add cases to `inlined/inlined.cpp`, also one with the field missing, and
+compare with the engine in `inlined/engine.py`. `IsValid` needs the object's item in `GUObjectArray`: the object's own
+`RF_MirroredGarbage` misses `Unreachable`.
+
 ## Test scripts (`tools/unreal`)
 
 Python 3, run with `-I -X utf8` (`-X utf8` because some scripts print Unicode and a cp1252 console crashes them).
@@ -111,6 +119,9 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `steps/rules.py <scenario> [steps]` | what a step must do besides: recursion, real stops, pause, edits, detach, step in at the entry, slow calls |
 | `edtest.py <pid> session` | five minutes of a user's debugging in the editor (`SESSION_S` seconds); every step is checked |
 | `steps/repeats.py <free\|step\|pause> [seconds]` | does a logpoint print every hit exactly once? counted against the program's own counters |
+| `inlined/inlined.py` | the rules for inlined helpers on two small programs, one with layouts they must refuse (`build.cmd` first) |
+| `inlined/engine.py <pid>` | the same rules against the engine's own answers; marks objects as garbage for a moment, so only in an editor started for it |
+| `fields/fields.py` | setting fields, function and data breakpoints, the C++ exception filter (`build.cmd` first) |
 | `gamecode.py` | calls on the DarkSwarm project's own code; starts and closes its own editor |
 | `crash_names.py`, `dump_where.py <dmp>` | function names for the `[crash]` lines of an adapter that crashed; the crash address of its dump |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |

@@ -117,6 +117,8 @@ class pdb_symbols
                                                const std::string &name);
     std::vector<pdb_function> free_functions(std::uint64_t module, const std::string &name);
     std::optional<pdb_field> field(std::uint64_t module, const std::string &record, const std::string &name);
+    // The address of a global variable in the module or one it imports, or 0. `home` becomes the module that has it.
+    std::uint64_t global_variable(std::uint64_t module, const std::string &name, std::uint64_t &home);
     // The offset of `base` in `record`, if it is one (0 for the record itself).
     std::optional<std::int64_t> base_offset(std::uint64_t module, const std::string &record, const std::string &base);
     bool has_vtable(std::uint64_t module, const std::string &record);
