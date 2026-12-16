@@ -7,6 +7,7 @@
 #include "debugger/debugger_session.h"
 
 #include "debugger/debugger_session_internal.h"
+#include "debugger/inlined_rules.h"
 #include "debugger/pdb_symbols.h"
 #include "util/call_expression.h"
 
@@ -214,7 +215,10 @@ class debugger_session::call_interpreter
 {
   public:
     call_interpreter(debugger_session &session, const call_expression &expression, std::string key)
-        : session_(session), symbols_(session.call_symbols()), e_(expression), key_(std::move(key))
+        : session_(session), symbols_(session.call_symbols()), e_(expression), key_(std::move(key)),
+          rules_(symbols_, [this](std::uint64_t address, std::uint32_t size) {
+              return session_.read_memory(address, size);
+          })
     {
     }
 
@@ -246,6 +250,7 @@ class debugger_session::call_interpreter
     pdb_symbols &symbols_;
     const call_expression &e_;
     const std::string key_;
+    inlined_rules rules_;
     pdb_scope scope_;
     int skipped_hits_ = 0;
 
@@ -634,6 +639,10 @@ class debugger_session::call_interpreter
             const std::uint64_t module = symbols_.defining_module(scope_.module, scope_.class_name);
             return call(members, step, object_ref{scope_.class_name, module, 0}, true);
         }
+        if (const auto valid = is_valid_object(step))
+        {
+            return *valid;
+        }
         // As C++ does: the function's own namespaces first, from the inside out.
         std::string outer = scope_.function.find('<') == std::string::npos ? scope_.function : std::string();
         do
@@ -653,6 +662,48 @@ class debugger_session::call_interpreter
             }
         } while (!outer.empty());
         refuse("no function " + name);
+    }
+
+    // Unreal's IsValid(const UObject*), unless there is a copy to call.
+    std::optional<typed_value> is_valid_object(const call_step &step)
+    {
+        if ((step.name != "IsValid" && step.name != "::IsValid") || step.arguments.size() != 1)
+        {
+            return std::nullopt;
+        }
+        for (const pdb_function &f : symbols_.free_functions(scope_.module, "IsValid"))
+        {
+            if (f.parameters.size() == 1 && f.parameters[0].kind == type_kind::pointer &&
+                f.parameters[0].target->name == "UObject")
+            {
+                return std::nullopt;
+            }
+        }
+        const typed_value object = unwrap(plain_value(step.arguments[0]));
+        if (object.kind != value_kind::pointer || !object.points_at_record)
+        {
+            return std::nullopt;
+        }
+        const std::uint64_t module = object.module != 0 ? object.module : scope_.module;
+        if (symbols_.defining_module(module, object.type) == 0)
+        {
+            refuse("the PDBs don't describe " + object.type);
+        }
+        if (!symbols_.base_offset(symbols_.defining_module(module, object.type), object.type, "UObjectBase"))
+        {
+            return std::nullopt;
+        }
+        const auto valid = rules_.is_valid(module, object.type, object.bits);
+        if (!valid)
+        {
+            refuse("IsValid is inlined here, no copy to call");
+        }
+        typed_value v;
+        v.kind = value_kind::boolean;
+        v.type = "bool";
+        v.size = 1;
+        v.bits = *valid ? 1 : 0;
+        return v;
     }
 
     // "Class::Function" without an object. Empty: there is no such class. In a guess
@@ -1006,6 +1057,14 @@ class debugger_session::call_interpreter
             }
             if (!f.is_virtual && address == 0)
             {
+                check_object(object);
+                if (const auto bits = rules_.member(f, object.address + static_cast<std::uint64_t>(f.this_offset),
+                                                    fitting[0].arguments))
+                {
+                    typed_value v = to_typed(returns);
+                    v.bits = *bits;
+                    return finish(v);
+                }
                 refuse(step.name + " is inlined here, no copy to call");
             }
             check_object(object);

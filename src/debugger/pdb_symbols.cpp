@@ -1207,6 +1207,48 @@ std::optional<pdb_field> pdb_symbols::field(std::uint64_t module, const std::str
     return out;
 }
 
+std::uint64_t pdb_symbols::global_variable(std::uint64_t module, const std::string &name, std::uint64_t &home)
+{
+    state_->refresh();
+    const auto look = [&](std::uint64_t at) {
+        std::uint64_t address = 0;
+        if (state_->open(at).global)
+        {
+            each(state_->global(at), SymTagData, name, [&](IDiaSymbol *s) {
+                DWORD location = LocIsNull;
+                DWORD rva = 0;
+                (void)s->get_locationType(&location);
+                if (location == LocIsStatic && s->get_relativeVirtualAddress(&rva) == S_OK && rva != 0)
+                {
+                    address = at + rva;
+                    home = at;
+                }
+                return address != 0;
+            });
+        }
+        return address;
+    };
+    if (const std::uint64_t here = look(module); here != 0)
+    {
+        return here;
+    }
+    const std::vector<std::string> imports = state_->open(module).imports;
+    for (const std::string &import : imports)
+    {
+        for (const module_info &m : state_->modules)
+        {
+            if (lower(file_name(m.image_path)) == import)
+            {
+                if (const std::uint64_t there = look(m.base); there != 0)
+                {
+                    return there;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 std::optional<std::int64_t> pdb_symbols::base_offset(std::uint64_t module, const std::string &record,
                                                      const std::string &base)
 {
