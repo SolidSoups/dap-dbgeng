@@ -15,6 +15,7 @@ most of its time inside `WaitForEvent` while the target runs.
 | Values through the data model (locals, watch, hover, natvis) | `src/debugger/debugger_session_model.cpp` |
 | Attach, dump files, the attach break | `src/debugger/debugger_session_targets.cpp` |
 | Continue / step / pause, `WaitForEvent` | `src/debugger/debugger_session_execution.cpp` |
+| Picking a step up after a hit that doesn't stop | `src/debugger/debugger_session_step.cpp`, the decision in `src/util/step_plan.h` |
 | Memory watchdog | `src/debugger/debugger_session_memory_guard.cpp`, job object in `src/main.cpp` |
 | Hit-count parsing | `src/util/hit_condition.h` |
 | Function calls in logpoints: parser, symbols (DIA), interpreter, engine | `src/util/call_expression.cpp`, `src/debugger/pdb_symbols.cpp`, `debugger_session_call_expression.cpp`, `debugger_session_calls.cpp` |
@@ -53,6 +54,27 @@ folder.
 After a rebuild, Neovim picks up the new exe at the next attach. Detach first: the build can't replace an exe that's
 running.
 
+## How a step is picked up
+
+dbgeng keeps a step (`p`, `t`, `gu`) to itself and drops it at every break, also at one the user never sees. So:
+
+1. `begin_step` remembers thread, line and frame. The frame is named by the stack pointer its caller has after the return:
+   the same for the frame's whole life, different on every level of a recursion.
+2. After a hidden stop, `resume_silently` finds that frame on the thread's stack and puts breakpoint 60000, for that thread
+   only, at the return address into it, or at the thread's instruction if it is still in it. Then `g`.
+3. At that breakpoint, with the stack pointer right, the step is done or the same command is issued again.
+
+Things that aren't obvious:
+
+- **A thread can read one byte past its instruction**: it ran into an int3 whose event is still queued. A breakpoint there
+  corrupts it. `true_instruction` checks; if unsure, no breakpoint is set and the console says "step lost, press pause".
+- The engine reports the breakpoint a step starts from again, up to nine times in a row in a busy editor. Same address and
+  same registers: no new hit.
+- It sometimes ends a line step one instruction on, in the middle of the line. That step is issued again.
+- A callback that answers "go on" loses the step too. During a step such events break, and the step is picked up.
+- During a logpoint's call the stepping thread stays frozen, and the call gets 1 s instead of 5.
+- Not covered: an exception that unwinds past the frame. The editor runs on, as before.
+
 ## Test scripts (`tools/unreal`)
 
 Python 3, run with `-I -X utf8` (`-X utf8` because some scripts print Unicode and a cp1252 console crashes them).
@@ -78,6 +100,8 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `human/human.py [edits] [bursts]` | breakpoint edits at a person's pace on `human.exe` (`build.cmd` first): run it on every change to the wait loop or breakpoints. `CALLS=1` puts a call in each logpoint |
 | `steps/steps.py <step> <kind> <where>` | how many steps are lost to hits that don't stop, through the adapter (`build.cmd` first) |
 | `steps/stepprobe.sh <mode> <step> <where> <steps> <threads> <period> <work>` | the same straight on dbgeng, with three ways to finish the step; no adapter involved |
+| `steps/rules.py <scenario> [steps]` | what a step must do besides: recursion, real stops, pause, edits, detach, step in at the entry, slow calls |
+| `edtest.py <pid> session` | five minutes of a user's debugging in the editor (`SESSION_S` seconds); every step is checked |
 | `gamecode.py` | calls on the DarkSwarm project's own code; starts and closes its own editor |
 | `crash_names.py`, `dump_where.py <dmp>` | function names for the `[crash]` lines of an adapter that crashed; the crash address of its dump |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |
