@@ -113,6 +113,7 @@ void debugger_session::begin_step(util::step_kind kind)
     {
         return;
     }
+    forget_repeated_hit(s.thread);
     // The stack pointer the caller has after the return: the same for the whole life of the frame, another one for
     // every level of a recursion.
     s.frame = frames.size() > 1 ? frames[1].StackOffset : 0;

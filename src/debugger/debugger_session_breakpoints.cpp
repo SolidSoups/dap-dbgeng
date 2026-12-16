@@ -442,6 +442,7 @@ std::vector<int> debugger_session::get_configured_breakpoint_ids()
 
 void debugger_session::remember_breakpoint_addresses()
 {
+    forget_repeated_hits();
     (void)get_breakpoint_states(); // records every resolved offset
 }
 

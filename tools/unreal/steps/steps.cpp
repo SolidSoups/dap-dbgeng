@@ -2,13 +2,15 @@
 // usage: steps.exe <noise threads> <noise period ms> <ms inside Deep> [extra]
 // extra: walk = two more threads run the stepped code (with a negative Count), trap = a thread hits __debugbreak every
 // 300 ms, crash = one reads a null pointer and recovers, events = one names itself, throws, writes debug output and
-// starts a thread every period, as Unreal does, output = one writes debug output without a pause.
+// starts a thread every period, as Unreal does, output = one writes debug output without a pause,
+// loop = one counts in memory only: at LOOP LINE its registers are the same every time.
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 volatile long g_noise = 0; // hits of the noise line
+volatile long g_loop = 0;
 volatile long g_deep = 0;  // hits of the deep line
 int g_period = 16;
 int g_work = 10;
@@ -181,6 +183,20 @@ static DWORD WINAPI OutputThread(void *)
     }
 }
 
+__declspec(noinline) void CountInMemory()
+{
+    ++g_loop; // LOOP LINE
+}
+
+static DWORD WINAPI LoopThread(void *)
+{
+    for (;;)
+    {
+        CountInMemory();
+        Sleep(g_period);
+    }
+}
+
 static DWORD WINAPI NoiseThread(void *)
 {
     for (int i = 0;; ++i)
@@ -210,6 +226,7 @@ int main(int argc, char **argv)
                                   : !strcmp(extra, "crash")  ? CrashThread
                                   : !strcmp(extra, "events") ? EventThread
                                   : !strcmp(extra, "output") ? OutputThread
+                                  : !strcmp(extra, "loop")   ? LoopThread
                                                              : nullptr;
     for (int i = 0; more && i < (more == WalkThread ? 2 : 1); ++i)
     {

@@ -206,7 +206,7 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
             }
             else
             {
-                resume_handled_ = swallowed_code_ == 0x80000003u;
+                resume_handled_ = std::exchange(swallowed_code_, 0u) == 0x80000003u;
                 done = resume_silently();
             }
             if (!done)

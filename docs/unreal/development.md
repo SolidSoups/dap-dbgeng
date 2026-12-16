@@ -102,6 +102,7 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `steps/stepprobe.sh <mode> <step> <where> <steps> <threads> <period> <work>` | the same straight on dbgeng, with three ways to finish the step; no adapter involved |
 | `steps/rules.py <scenario> [steps]` | what a step must do besides: recursion, real stops, pause, edits, detach, step in at the entry, slow calls |
 | `edtest.py <pid> session` | five minutes of a user's debugging in the editor (`SESSION_S` seconds); every step is checked |
+| `steps/repeats.py <free\|step\|pause> [seconds]` | does a logpoint print every hit exactly once? counted against the program's own counters |
 | `gamecode.py` | calls on the DarkSwarm project's own code; starts and closes its own editor |
 | `crash_names.py`, `dump_where.py <dmp>` | function names for the `[crash]` lines of an adapter that crashed; the crash address of its dump |
 | `root-cause-26/` | the open crash: test programs and the instruction-pointer check (below) |

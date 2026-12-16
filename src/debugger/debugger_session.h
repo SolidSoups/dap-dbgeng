@@ -2,6 +2,7 @@
 
 #include "debugger/debugger_types.h"
 #include "util/step_plan.h"
+#include <map>
 #include <set>
 
 struct IModelObject;
@@ -382,6 +383,22 @@ class debugger_session
     std::uint64_t stack_pointer() const;
     bool is_call_left_on(std::uint32_t thread) const;
     bool is_call_active() const;
+
+    // A hit the engine reports twice (debugger_session_repeats.cpp).
+    struct thread_hit
+    {
+        ULONG thread = 0;
+        std::uint64_t address = 0;
+        std::vector<std::uint64_t> registers;
+    };
+    std::optional<thread_hit> resumed_hit_;         // the last reported hit, until the first event after its resume
+    std::map<ULONG, thread_hit> hits_to_come_again_; // by thread: caught before it had left its breakpoint
+    void note_event();
+    bool is_repeated_hit(std::uint64_t address);
+    unsigned long continue_repeated_hit();
+    void forget_repeated_hit(ULONG thread);
+    void forget_repeated_hits();
+    bool stopping_on_repeat_ = false;
 
     // The engine handle (QI'd into every IDebugXxx interface we need).
     HMODULE dbgeng_module_ = nullptr;

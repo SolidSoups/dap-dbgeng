@@ -108,6 +108,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
     {
         owner_->last_event_swallowed_ = false;
         owner_->event_seen_ = true;
+        owner_->note_event();
         ULONG64 offset = 0;
         if (bp != nullptr && SUCCEEDED(bp->GetOffset(&offset)) && offset != 0)
         {
@@ -121,6 +122,10 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         if (const auto for_step = owner_->handle_breakpoint_for_step(own_id, offset))
         {
             return *for_step;
+        }
+        if (owner_->is_repeated_hit(offset))
+        {
+            return owner_->continue_repeated_hit();
         }
         const std::uint32_t id = owner_->get_last_breakpoint_id();
         if (const auto during_call = owner_->handle_breakpoint_for_calls(id, offset))
@@ -142,6 +147,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         }
         owner_->last_event_swallowed_ = false;
         owner_->event_seen_ = true;
+        owner_->note_event();
         if (const auto for_call = owner_->handle_exception_for_calls(exception->ExceptionCode,
                                                                      exception->ExceptionAddress, first_chance != 0))
         {
@@ -191,6 +197,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         (void)handle;
         (void)data_offset;
         (void)start_offset;
+        owner_->note_event();
         if (owner_->on_thread_started)
         {
             owner_->on_thread_started();
@@ -201,6 +208,11 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
     STDMETHOD(ExitThread)(ULONG exit_code) override
     {
         (void)exit_code;
+        owner_->note_event();
+        if (ULONG thread = 0; SUCCEEDED(owner_->system_objects_->GetCurrentThreadSystemId(&thread)))
+        {
+            owner_->forget_repeated_hit(thread);
+        }
         if (owner_->on_thread_exited)
         {
             owner_->on_thread_exited();
@@ -302,6 +314,11 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
             if (owner_->is_step_unfinished())
             {
                 owner_->step_stop_ = step_stop::unfinished;
+            }
+            if (std::exchange(owner_->stopping_on_repeat_, false))
+            {
+                owner_->stopped_on_swallowed_int3_ = true;
+                return DEBUG_STATUS_NO_CHANGE;
             }
             if (owner_->step_stop_ != step_stop::none)
             {
