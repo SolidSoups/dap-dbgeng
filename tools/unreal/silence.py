@@ -35,6 +35,21 @@ def cpu(h):
     return (t[2].value + t[3].value) / 1e4  # ms
 
 
+def registers(tid):
+    """(suspend count, instruction pointer, single-step flag) of a thread."""
+    h = k.OpenThread(0x4A, False, tid)
+    if not h:
+        return None
+    b = ctypes.create_string_buffer(1232 + 16)
+    at = (ctypes.addressof(b) + 15) & ~15
+    ctypes.c_uint32.from_address(at + 0x30).value = 0x100001  # control registers
+    count = k.SuspendThread(h)
+    ok = k.GetThreadContext(wt.HANDLE(h), ctypes.c_void_p(at))
+    k.ResumeThread(h)
+    k.CloseHandle(h)
+    return (count, ctypes.c_uint64.from_address(at + 0xF8).value, bool(ctypes.c_uint32.from_address(at + 0x44).value & 0x100)) if ok else None
+
+
 def report(pid, adapter, folder):
     out, handles = [f"adapter exit code {adapter.poll()}"], {t: k.OpenThread(0x42, False, t) for t in threads(pid)}
     before = {t: cpu(h) for t, h in handles.items() if h}

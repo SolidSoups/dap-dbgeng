@@ -236,6 +236,12 @@ void debugger_session::wait_for_event(std::uint32_t timeout)
     // harmlessly before the first process exists; dbgeng owns its own debug
     // object, so kernel32's DebugSetProcessKillOnExit does not cover it.
     (void)client_->AddProcessOptions(DEBUG_PROCESS_DETACH_ON_EXIT);
+    if (FAILED(hr))
+    {
+        ULONG status = 0;
+        (void)control_->GetExecutionStatus(&status);
+        spdlog::warn("WaitForEvent failed: {:#x}, engine status {}", static_cast<std::uint32_t>(hr), status);
+    }
     check_hr(hr, "WaitForEvent failed");
     if (hr == S_FALSE)
     {

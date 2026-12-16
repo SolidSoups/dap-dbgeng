@@ -688,6 +688,10 @@ call_result debugger_session::run_call(call_slot &slot, const std::string &key, 
         in_wait_for_event_.store(false);
         if (FAILED(hr))
         {
+            ULONG status = 0;
+            (void)control_->GetExecutionStatus(&status);
+            spdlog::warn("the wait for call '{}' failed: {:#x}, engine status {}, stop {}", key,
+                         static_cast<std::uint32_t>(hr), status, static_cast<int>(c.stop));
             c.stop = call_stop::surfaced; // the process is gone
         }
 
