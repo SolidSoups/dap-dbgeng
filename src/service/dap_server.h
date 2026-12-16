@@ -229,10 +229,6 @@ class dap_server : public protocol::dap_service
     // clean stop (events suppressed), run `apply` (which does its own
     // dispatcher invoke), and resume. The user never sees the transient stop.
     void apply_breakpoint_update_while_running(debugger::debugger_session &session, const std::function<void()> &apply);
-    std::vector<debugger::source_breakpoint_result> set_breakpoints_while_running(
-        debugger::debugger_session &session, const std::string &source_path,
-        const std::vector<debugger::source_breakpoint_spec> &specs);
-
     // ---- Stepping / suspended state -----------------------------------------
     void prepare_stepping_granularity(debugger::debugger_session &session,
                                       std::optional<protocol::SteppingGranularity> granularity);

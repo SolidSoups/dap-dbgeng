@@ -32,3 +32,4 @@ TODO.md
 site/
 dbgeng_stderr.txt
 out_*.txt
+tools/unreal/**/logs/

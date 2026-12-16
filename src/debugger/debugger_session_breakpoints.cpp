@@ -233,6 +233,8 @@ std::vector<source_breakpoint_result> debugger_session::set_source_breakpoints(
         if (new_ids.size() == 1)
         {
             configured_breakpoint_ids.push_back(new_ids[0]);
+            // Tracked at once, so they can be cleared if a later one throws.
+            source_breakpoint_ids_by_path_[to_upper_invariant(normalized_path)] = configured_breakpoint_ids;
             source_breakpoint_result result;
             result.id = new_ids[0];
             result.line = breakpoint.line;

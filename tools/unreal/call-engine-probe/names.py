@@ -1,7 +1,10 @@
 """Calls by name in logpoints, {Request.Target.IsValid()}, through the real adapter on names.exe (build.cmd).
 usage: python -I -X utf8 names.py [scenario ...]        (default: all)
        python -I -X utf8 names.py baseline OLD_ADAPTER  compares every expression without a call with an older build
-Each scenario starts its own names.exe. A deadline detaches and kills it if anything hangs."""
+Each scenario starts its own names.exe. A deadline detaches and kills it if anything hangs.
+logs/<time>-<pid>/ keeps every run: run.txt, and per scenario the adapter's stderr, all DAP messages, and the state of
+adapter and target at the first silent logpoints."""
+import json
 import os
 import re
 import shutil
@@ -14,9 +17,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import dbgeng_probe
 import dbgeng_short as s
+import silence
+
+dbgeng_probe.ADAPTER = os.path.abspath(dbgeng_probe.ADAPTER)  # each scenario runs in its own folder
 
 CPP, OPT = os.path.join(HERE, "names.cpp"), os.path.join(HERE, "names_opt.cpp")
-ERR = os.path.join(os.getcwd(), "dbgeng_stderr.txt")
+ERR = "dbgeng_stderr.txt"  # in the scenario's log folder
+LOGS = os.path.join(HERE, "logs", time.strftime("%m%d-%H%M%S-") + str(os.getpid()))
 
 
 def line_of(path, text):
@@ -30,7 +37,9 @@ EARLY, LATE, END = (line_of(OPT, "// OPT " + t) for t in ("EARLY", "LATE", "END"
 class Run:
     def __init__(self, name, *args, exe="names.exe", limit=240):
         self.name, self.fails, self.done = name, [], False
-        open(ERR, "w").close()
+        self.logs, self.silent = os.path.join(LOGS, name), 0
+        os.makedirs(self.logs, exist_ok=True)
+        os.chdir(self.logs)  # the adapter's stderr goes to the current folder
         self.out = os.path.join(HERE, f"out_names_{name}.txt")
         self.t = subprocess.Popen([os.path.join(HERE, exe), *args], stdout=open(self.out, "w"))
         self.d = None
@@ -40,7 +49,16 @@ class Run:
         time.sleep(0.5)
         self.d, _, self.tid = s.start(self.t.pid)
 
+    def save(self):
+        if self.d:
+            with self.d.cv:
+                messages = [{"at": a, "seq": q, "request": c, "arguments": g} for a, q, c, g in self.d.sent] + self.d.events
+                answers = list(self.d.responses.values())
+            with open(os.path.join(self.logs, "dap.jsonl"), "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(m) + "\n" for m in sorted(messages, key=lambda m: m["at"]) + answers)
+
     def deadline(self):
+        self.save()
         print(f"    FAIL deadline: {self.name} hangs, detaching", flush=True)
         self.fails.append("deadline")
         if self.d:
@@ -77,6 +95,11 @@ class Run:
             if len(got) >= count:
                 break
             time.sleep(0.003)
+        if len(self.lines(n)) < count:
+            self.silent += 1
+            if self.silent < 4:
+                print(f"    SILENT {message!r} at {time.strftime('%H:%M:%S')}: {self.lines(n)}", *silence.report(self.t.pid, self.d.proc, self.logs), sep="\n      ", flush=True)
+                self.save()
         if not keep:
             self.bps(path, [])
         stops = [e["body"].get("description") for e in self.d.events[n:] if e.get("event") == "stopped"]
@@ -100,6 +123,7 @@ class Run:
         self.check(self.t.poll() is None, f"target alive after detach (exit {self.t.poll()})")
         self.t.kill()
         self.t.wait(5)
+        self.save()
         self.check("CORRUPT" not in open(self.out).read(), "no CORRUPT")
         self.timer.cancel()
 
@@ -292,7 +316,24 @@ def baseline(old):
     t.kill()
 
 
+class Tee:
+    def __init__(self, *files):
+        self.files = files
+
+    def write(self, text):
+        for f in self.files:
+            f.write(text)
+
+    def flush(self):
+        for f in self.files:
+            f.flush()
+
+
 def main():
+    sys.argv[2:] = [os.path.abspath(a) if a.endswith(".exe") else a for a in sys.argv[2:]]
+    os.makedirs(LOGS)
+    sys.stdout = Tee(sys.stdout, open(os.path.join(LOGS, "run.txt"), "w", encoding="utf-8"))
+    print("adapter", dbgeng_probe.ADAPTER)
     if sys.argv[1:2] == ["baseline"]:
         return baseline(sys.argv[2])
     all_ = {k[3:]: v for k, v in globals().items() if k.startswith("sc_")}
@@ -318,4 +359,5 @@ def main():
     print("RESULTS", results)
 
 
-main()
+if __name__ == "__main__":
+    main()

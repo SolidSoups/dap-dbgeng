@@ -51,6 +51,7 @@ class Dap:
         self.proc = subprocess.Popen([ADAPTER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=open("dbgeng_stderr.txt", "ab"))  # append: a later session must not erase a stuck one's log
         self.seq = 0
+        self.sent = []
         self.responses = {}
         self.events = []
         self.cv = threading.Condition()
@@ -71,11 +72,13 @@ class Dap:
                 if msg["type"] == "response":
                     self.responses[msg["request_seq"]] = msg
                 elif msg["type"] == "event":
+                    msg["at"] = round(time.time(), 4)
                     self.events.append(msg)
                 self.cv.notify_all()
 
     def send(self, command, args=None):
         self.seq += 1
+        self.sent.append((round(time.time(), 4), self.seq, command, args))
         body = json.dumps({"seq": self.seq, "type": "request", "command": command, "arguments": args or {}}).encode()
         self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
         self.proc.stdin.flush()

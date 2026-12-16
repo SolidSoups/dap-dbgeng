@@ -1043,17 +1043,6 @@ void dap_server::apply_breakpoint_update_while_running(debugger::debugger_sessio
     start_waiting_for_session_event(session);
 }
 
-std::vector<debugger::source_breakpoint_result> dap_server::set_breakpoints_while_running(
-    debugger::debugger_session &session, const std::string &source_path,
-    const std::vector<debugger::source_breakpoint_spec> &specs)
-{
-    std::vector<debugger::source_breakpoint_result> configured;
-    apply_breakpoint_update_while_running(session, [&]() {
-        configured = dispatcher_.invoke([&]() { return session.set_source_breakpoints(source_path, specs); });
-    });
-    return configured;
-}
-
 bool dap_server::try_auto_continue_conditional_breakpoint_hit(debugger::debugger_session &session,
                                                               std::uint32_t breakpoint_id)
 {

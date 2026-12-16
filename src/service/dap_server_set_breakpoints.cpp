@@ -178,18 +178,54 @@ void dap_server::handle_set_breakpoints_request(const protocol::SetBreakpointsRe
         supported.push_back(*breakpoint.spec);
     }
 
-    const std::vector<debugger::source_breakpoint_result> configured =
-        resume_after_update
-            ? set_breakpoints_while_running(session, *source_path, supported)
-            : dispatcher_.invoke([&]() { return session.set_source_breakpoints(*source_path, supported); });
-
     std::vector<protocol::SourceBreakpoint> configurable_requests;
     configurable_requests.reserve(configurable.size());
     for (const auto &breakpoint : configurable)
     {
         configurable_requests.push_back(breakpoint.request);
     }
-    update_conditional_breakpoint_state(*source_path, configured, configurable_requests);
+
+    // The messages and conditions change together with the breakpoints, on the dispatcher, before the target runs
+    // again. A hit that found its breakpoint but not yet its message stopped the target like a plain breakpoint.
+    std::vector<debugger::source_breakpoint_result> configured;
+    std::exception_ptr failure;
+    const auto configure = [&]() {
+        dispatcher_.invoke([&]() {
+            try
+            {
+                configured = session.set_source_breakpoints(*source_path, supported);
+                update_conditional_breakpoint_state(*source_path, configured, configurable_requests);
+            }
+            catch (...)
+            {
+                // The file's old breakpoints are gone from the engine by now, and it can give their ids to new ones.
+                // Those set before the failure have no message yet and would stop the target: clear them too.
+                failure = std::current_exception();
+                clear_conditional_breakpoint_state(*source_path);
+                try
+                {
+                    session.set_source_breakpoints(*source_path, std::vector<debugger::source_breakpoint_spec>{});
+                }
+                catch (const std::exception &exception)
+                {
+                    spdlog::error("Clearing the breakpoints of '{}' failed: {}", *source_path, exception.what());
+                }
+            }
+            return 0;
+        });
+    };
+    if (resume_after_update)
+    {
+        apply_breakpoint_update_while_running(session, configure);
+    }
+    else
+    {
+        configure();
+    }
+    if (failure)
+    {
+        std::rethrow_exception(failure); // only now, so the target isn't left standing
+    }
 
     std::vector<protocol::Breakpoint> response_breakpoints;
     response_breakpoints.reserve(parsed.size());
