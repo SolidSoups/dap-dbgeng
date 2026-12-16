@@ -154,7 +154,7 @@ checkout's release build (`DAPDBGENG` overrides it); the engine to the 5.8 launc
 | `human/human.py [edits] [bursts]` | breakpoint edits at a person's pace on `human.exe` (`build.cmd` first): run it on every change to the wait loop or breakpoints. `CALLS=1` puts a call in each logpoint |
 | `steps/steps.py <step> <kind> <where>` | how many steps are lost to hits that don't stop, through the adapter (`build.cmd` first) |
 | `steps/stepprobe.sh <mode> <step> <where> <steps> <threads> <period> <work>` | the same straight on dbgeng, with three ways to finish the step; no adapter involved |
-| `steps/rules.py <scenario> [steps]` | what a step must do besides: recursion, real stops, pause, edits, detach, step in at the entry, slow calls |
+| `steps/rules.py <scenario> [steps]` | what a step must do besides: recursion, real stops, pause, edits, detach, step in at the entry, slow calls. `detach_output` takes about 24 s a round, so give it a long enough time limit |
 | `edtest.py <pid> session` | five minutes of a user's debugging in the editor (`SESSION_S` seconds); every step is checked |
 | `steps/repeats.py <free\|step\|pause> [seconds]` | does a logpoint print every hit exactly once? counted against the program's own counters |
 | `inlined/inlined.py` | the rules for inlined helpers on two small programs, one with layouts they must refuse (`build.cmd` first) |
