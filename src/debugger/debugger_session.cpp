@@ -123,7 +123,7 @@ class debugger_session::event_callbacks : public IDebugEventCallbacks
         {
             return *for_step;
         }
-        if (owner_->is_repeated_hit(offset))
+        if (owner_->is_repeated_hit(offset) || owner_->is_held_by_break_in(own_id))
         {
             return owner_->continue_repeated_hit();
         }

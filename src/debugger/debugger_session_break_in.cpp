@@ -125,8 +125,10 @@ void debugger_session::send_break_in()
 {
     if (const HANDLE process = target_process_.load(); process != nullptr)
     {
+        break_ins_out_.fetch_add(1); // before the call: it can arrive at once
         if (!::DebugBreakProcess(process))
         {
+            break_in_arrived(); // it never will
             throw std::runtime_error(
                 fmt::format("Could not interrupt target: DebugBreakProcess error {}", ::GetLastError()));
         }
@@ -136,8 +138,29 @@ void debugger_session::send_break_in()
     check_hr(control_->SetInterrupt(DEBUG_INTERRUPT_ACTIVE), "Could not interrupt target");
 }
 
+// The break-in that can still hold hits back, 0 for none. One that got lost must not count for ever.
+std::uint64_t debugger_session::break_in_on_its_way() const
+{
+    constexpr std::uint64_t kGivenUpAfterMs = 5000;
+    const std::uint64_t sent = break_in_tick_.load();
+    return break_ins_out_.load() > 0 && ::GetTickCount64() - sent < kGivenUpAfterMs ? sent : 0;
+}
+
+void debugger_session::break_in_arrived()
+{
+    int out = break_ins_out_.load();
+    while (out > 0 && !break_ins_out_.compare_exchange_weak(out, out - 1))
+    {
+    }
+}
+
 void debugger_session::interrupt()
 {
+    if (break_in_on_its_way() == 0)
+    {
+        break_ins_out_.store(0);
+    }
+    break_in_tick_.store(::GetTickCount64());
     break_ins_resent_.store(0);
     interrupt_sent_tick_.store(::GetTickCount64()); // before the call: the break-in clears it
     try

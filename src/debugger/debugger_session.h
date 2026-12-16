@@ -1,6 +1,7 @@
 #pragma once
 
 #include "debugger/debugger_types.h"
+#include "util/break_in_repeats.h"
 #include "util/step_plan.h"
 #include <map>
 #include <set>
@@ -405,6 +406,11 @@ class debugger_session
     void forget_repeated_hits();
     bool stopping_on_repeat_ = false;
 
+    // Hits that repeat while a break-in is on its way (util/break_in_repeats.h). The engine's thread only.
+    util::break_in_repeats break_in_repeats_;
+    bool is_held_by_break_in(std::uint32_t breakpoint_id); // right after is_repeated_hit
+    void log_dropped_hits();
+
     // The engine handle (QI'd into every IDebugXxx interface we need).
     HMODULE dbgeng_module_ = nullptr;
     // The engine's own dbghelp, loaded ahead of it so the engine does not bind
@@ -436,6 +442,11 @@ class debugger_session
     // arrived. The watchdog thread resends one that got lost.
     std::atomic<std::uint64_t> interrupt_sent_tick_{0};
     std::atomic<int> break_ins_resent_{0};
+    // Break-in threads that haven't reached their int3, and the interrupt they belong to (its tick).
+    std::atomic<int> break_ins_out_{0};
+    std::atomic<std::uint64_t> break_in_tick_{0};
+    std::uint64_t break_in_on_its_way() const;
+    void break_in_arrived();
     std::atomic<std::uint64_t> last_event_tick_{0};
     void resend_lost_interrupt();
 

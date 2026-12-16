@@ -16,6 +16,7 @@ void debugger_session::continue_()
     // Resuming invalidates the captured exception; exceptionInfo must never
     // describe a previous stop.
     end_step();
+    break_in_repeats_.forget_all(); // the user saw a stop: every hit from here on is a new one
     last_exception_.reset();
     stepping_ = false;
     const bool handled = std::exchange(resume_handled_, false);
@@ -116,6 +117,8 @@ bool debugger_session::handle_stray_int3(std::uint64_t address)
     if (last_int3_was_break_in_)
     {
         interrupt_sent_tick_.store(0);
+        break_in_arrived();
+        log_dropped_hits();
     }
     const bool swallow = swallow_stray_int3s && util::should_swallow_int3(facts);
     spdlog::info("int3 {} tid {:#x} at {:#x} rip{:+d} byte {} live={} adapter_bp={} ret={} stop_wanted={} "

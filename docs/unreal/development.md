@@ -90,6 +90,15 @@ To reproduce: `clear_bit.py clear` clears the bit by hand, `fail` makes the wait
 milliseconds, `hammer.py engine 5 150` then freezes or crashes about 1 run in 3 the old way, `hammer.py adapter 5 280` none in 66,000 break-ins.
 `engine_state.py` reads `g_EngStatus` and the engine's own suspend counts from a running adapter. All in `tools/unreal`, most in `freeze/`.
 
+## Hits that repeat while a break-in is on its way
+
+Until the thread of a `DebugBreakProcess` has reached its int3, a thread resumed from a breakpoint runs into the same int3 again, every time (why isn't
+known). `util/break_in_repeats.h` drops those hits before conditions, hit counts and messages: same thread, breakpoint, address and registers. The first one that looks alike
+is let through, because in a loop that leaves every register the same a real hit looks no different.
+
+It ends when the break-in arrives or fails, and 5 s after it was sent: one that got lost must not swallow hits for good. The user's continue and steps
+start over. **Known cost:** if the break-in is held up for another reason while such a loop really runs, its hits are lost until then. Tests: `clearhit/`.
+
 ## How a step is picked up
 
 dbgeng keeps a step (`p`, `t`, `gu`) to itself and drops it at every break, also at one the user never sees. So:

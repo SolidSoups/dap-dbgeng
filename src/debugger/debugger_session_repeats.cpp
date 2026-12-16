@@ -65,6 +65,7 @@ void debugger_session::note_event()
 void debugger_session::forget_repeated_hit(ULONG thread)
 {
     hits_to_come_again_.erase(thread);
+    break_in_repeats_.forget(thread);
     if (resumed_hit_ && resumed_hit_->thread == thread)
     {
         resumed_hit_.reset();
@@ -74,6 +75,7 @@ void debugger_session::forget_repeated_hit(ULONG thread)
 void debugger_session::forget_repeated_hits()
 {
     hits_to_come_again_.clear();
+    break_in_repeats_.forget_all();
     resumed_hit_.reset();
 }
 
@@ -98,6 +100,28 @@ bool debugger_session::is_repeated_hit(std::uint64_t address)
         spdlog::debug("hit of thread {:#x} at {:#x} reported twice; continued", thread, address);
     }
     return repeated;
+}
+
+bool debugger_session::is_held_by_break_in(std::uint32_t breakpoint_id)
+{
+    if (!resumed_hit_) // this hit, as is_repeated_hit noted it; not for kernel and remote targets
+    {
+        return false;
+    }
+    const std::uint64_t break_in = break_in_on_its_way();
+    if (break_in == 0)
+    {
+        log_dropped_hits();
+    }
+    return break_in_repeats_.should_drop({resumed_hit_->thread, breakpoint_id, resumed_hit_->address, resumed_hit_->registers}, break_in);
+}
+
+void debugger_session::log_dropped_hits()
+{
+    if (const int dropped = break_in_repeats_.take_dropped(); dropped > 0)
+    {
+        spdlog::debug("{} repeated hits dropped while a break-in was on its way", dropped);
+    }
 }
 
 // While the engine steps another thread, going on from the callback would lose the step.
